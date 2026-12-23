@@ -1,0 +1,64 @@
+name: gateway
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: gateway
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-go@v7.1.0
+        with: { go-version-file: gateway/go.mod, cache-dependency-path: gateway/go.sum }
+      - uses: golangci/golangci-lint-action@v10.0.0
+        with: { version: v2.16.0, working-directory: gateway }
+      - run: go mod tidy -diff
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-go@v7.1.0
+        with: { go-version-file: gateway/go.mod, cache-dependency-path: gateway/go.sum }
+      - run: go test -race -count=1 -timeout 5m ./...
+
+  mutation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-go@v7.1.0
+        with: { go-version-file: gateway/go.mod, cache-dependency-path: gateway/go.sum }
+      - run: python3 ../tests/mutation/run.py
+
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - run: docker compose -f ../deploy/compose/compose.yaml up --build --detach
+      - run: sh ../tests/e2e/smoke.sh
+      - uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: tollgate-gateway
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+      - if: failure()
+        run: docker compose -f ../deploy/compose/compose.yaml logs

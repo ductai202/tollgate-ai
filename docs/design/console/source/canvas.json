@@ -1,0 +1,190 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-12-24T00:00:00Z"
+ },
+ "title": "Tollgate AI admin console",
+ "launch": {
+  "view": "canvas"
+ },
+ "pages": [],
+ "boards": {
+  "Main.dc.html": {
+   "x": 0,
+   "y": 300,
+   "w": 1280,
+   "h": 840,
+   "title": "Projects",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Project.dc.html": {
+   "x": 1360,
+   "y": 300,
+   "w": 1280,
+   "h": 945,
+   "title": "Project and its keys",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "IssueKey.dc.html": {
+   "x": 2720,
+   "y": 300,
+   "w": 1280,
+   "h": 945,
+   "title": "Issue a key",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "KeyIssued.dc.html": {
+   "x": 4080,
+   "y": 300,
+   "w": 1280,
+   "h": 945,
+   "title": "Key shown once",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "RevokeKey.dc.html": {
+   "x": 5440,
+   "y": 300,
+   "w": 1280,
+   "h": 945,
+   "title": "Revoke a key",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Limits.dc.html": {
+   "x": 0,
+   "y": 1665,
+   "w": 1280,
+   "h": 1115,
+   "title": "Limits and budget",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "LimitsConflict.dc.html": {
+   "x": 1360,
+   "y": 1665,
+   "w": 1280,
+   "h": 805,
+   "title": "Limits: edited by someone else",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Usage.dc.html": {
+   "x": 2720,
+   "y": 1665,
+   "w": 1280,
+   "h": 1200,
+   "title": "Usage",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "ProjectsEmpty.dc.html": {
+   "x": 4080,
+   "y": 1665,
+   "w": 1280,
+   "h": 720,
+   "title": "Projects: first use",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Tenants.dc.html": {
+   "x": 0,
+   "y": 3285,
+   "w": 1280,
+   "h": 740,
+   "title": "Tenants",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Routing.dc.html": {
+   "x": 1360,
+   "y": 3285,
+   "w": 1280,
+   "h": 885,
+   "title": "Model alias and routing",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "PolicyVersions.dc.html": {
+   "x": 2720,
+   "y": 3285,
+   "w": 1280,
+   "h": 910,
+   "title": "Policy versions",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "RollBack.dc.html": {
+   "x": 4080,
+   "y": 3285,
+   "w": 1280,
+   "h": 910,
+   "title": "Roll back",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "RequestLookup.dc.html": {
+   "x": 5440,
+   "y": 3285,
+   "w": 1280,
+   "h": 975,
+   "title": "Request lookup",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "AuditLog.dc.html": {
+   "x": 6800,
+   "y": 3285,
+   "w": 1280,
+   "h": 1070,
+   "title": "Audit log",
+   "expand": "fill",
+   "is_interactive": true
+  }
+ },
+ "order": [
+  "Main.dc.html",
+  "Project.dc.html",
+  "IssueKey.dc.html",
+  "KeyIssued.dc.html",
+  "RevokeKey.dc.html",
+  "Limits.dc.html",
+  "LimitsConflict.dc.html",
+  "Usage.dc.html",
+  "ProjectsEmpty.dc.html",
+  "Tenants.dc.html",
+  "Routing.dc.html",
+  "PolicyVersions.dc.html",
+  "RollBack.dc.html",
+  "RequestLookup.dc.html",
+  "AuditLog.dc.html"
+ ],
+ "notes": {
+  "row1": {
+   "x": 0,
+   "y": 50,
+   "text": "Tenant administrator: projects and keys",
+   "kind": "title1",
+   "maxW": 6720
+  },
+  "row2": {
+   "x": 0,
+   "y": 1415,
+   "text": "Tenant administrator: limits and usage",
+   "kind": "title1",
+   "maxW": 5360
+  },
+  "row3": {
+   "x": 0,
+   "y": 3035,
+   "text": "Platform administrator",
+   "kind": "title1",
+   "maxW": 8080
+  }
+ },
+ "designSystems": []
+}

@@ -1,0 +1,26 @@
+# Local environment for Phase 2: the gateway and the scripted fake provider.
+name: tollgate
+services:
+  gateway:
+    build: { context: ../../gateway, target: gateway }
+    environment:
+      TOLLGATE_SNAPSHOT_FILE: /policy/development.json
+      TOLLGATE_PROVIDER_HOSTS: 127.0.0.1:9090
+      TOLLGATE_ALLOW_INSECURE_FAKE: "true"
+    volumes:
+      - ../../contracts/snapshot/examples:/policy:ro
+    ports:
+      - 127.0.0.1:8080:8080
+      - 127.0.0.1:8081:8081
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    stop_grace_period: 35s
+
+  fake-provider:
+    build: { context: ../../gateway, target: fakeprovider }
+    # Shares the gateway's loopback, so plain HTTP never leaves the container.
+    network_mode: service:gateway
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]

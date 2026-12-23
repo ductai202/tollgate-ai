@@ -1,0 +1,396 @@
+# Reading the Gateway Code as a C# Developer
+
+This guide explains the Go techniques and design patterns used in `gateway/`, by comparing them with C# and ASP.NET Core. It covers only what this code uses.
+
+Go snippets are copied from the source, sometimes shortened with `// ...`. C# snippets show the nearest equivalent and are not part of the project.
+
+**Where to start:** read [the path of one request](#1-the-path-of-one-request), then [Go basics](#2-go-basics-you-need-first). Leave [streaming](#4-concurrency-and-streaming) for last, because it is the hardest part.
+
+## 1. The path of one request
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant H as handle
+    participant X as chat
+    participant R as receive (second goroutine)
+    participant P as Provider
+    C->>H: POST /v1/chat/completions
+    H->>X: create exchange, start trace
+    X->>X: authenticate, read body, parse, route
+    X->>R: start
+    R->>P: send request
+    loop each event
+        P-->>R: event
+        R-->>X: one item over a channel
+        X-->>C: checked and rewritten event
+    end
+    X-->>C: [DONE], or an explicit error
+    X->>H: return
+    H->>H: write one log line, close the trace
+```
+
+| Read in this order | What it does | ASP.NET Core equivalent |
+| --- | --- | --- |
+| [`cmd/gateway/main.go`](../../gateway/cmd/gateway/main.go) | Reads settings, creates objects, starts and stops | `Program.cs` |
+| [`server/server.go`](../../gateway/internal/server/server.go) | Routes, server limits, shutdown | Endpoint mapping and Kestrel options |
+| [`server/exchange.go`](../../gateway/internal/server/exchange.go) | State of one request, log line, error response | Middleware with a custom `HttpContext` |
+| [`api/request.go`](../../gateway/internal/api/request.go) | Parses and validates the body | DTOs, `System.Text.Json`, a validator |
+| [`policy/policy.go`](../../gateway/internal/policy/policy.go) | Keys, tenants, model routing | A domain service over immutable data |
+| [`server/upstream.go`](../../gateway/internal/server/upstream.go) | Calls the provider | A typed `HttpClient` |
+| [`server/chat.go`](../../gateway/internal/server/chat.go) | Streaming and cancellation | A streaming endpoint |
+| [`sse/reader.go`](../../gateway/internal/sse/reader.go) | Splits bytes into events | A parser over `PipeReader` |
+
+## 2. Go basics you need first
+
+### Quick translation
+
+| Go | C# |
+| --- | --- |
+| Package (one folder) | Namespace, and also the unit of visibility |
+| `Name` with a capital letter | `public` |
+| `name` with a small letter | Visible in the whole package, close to `internal` |
+| `internal/` folder | Importable only from inside the parent folder. The compiler enforces it |
+| `struct` | `struct`: assignment copies it |
+| `*T` | Reference to a `T`, which may be `nil` |
+| `func (s *Server) chat(...)` | Instance method. `s` is `this`, with a name you choose |
+| `[]T` (slice) | Like `List<T>`, but really a view over an array |
+| `map[K]V` | `Dictionary<K,V>`. Reading a missing key returns the zero value and does not throw |
+| `x := 1` | `var x = 1;` |
+| `any` | `object` |
+| `const` group with a shared prefix | Often used where C# has an `enum` |
+| `defer f()` | `finally`, or `using` |
+| `panic` | An exception for programming errors only |
+| `go f()` | Close to `_ = Task.Run(f)` |
+| `chan T` | `Channel<T>` |
+| `context.Context` | `CancellationToken` plus deadline plus `Activity.Current` |
+
+There are no classes, no inheritance, no constructors, no overloads, and no `async`/`await`. A function named `New...` plays the role of a constructor.
+
+### Zero values instead of null
+
+Every type has a default: `0`, `""`, `false`, or `nil`. A plain `int64` therefore cannot tell "not sent" from "sent as 0". The request type uses pointers where that difference matters, as C# would use `int?`:
+
+```go
+MaxCompletionTokens *int64          `json:"max_completion_tokens,omitzero"`
+// ...
+Temperature         *float64        `json:"temperature,omitzero"`
+```
+
+The text in backticks is a **struct tag**. It does the job of `[JsonPropertyName]` and `[JsonIgnore(Condition = WhenWritingDefault)]`.
+
+### Value or pointer
+
+Assigning a struct copies it. `Upstream` uses that to build a changed request without touching the original, like `with` on a C# record:
+
+```go
+upstream := *r
+upstream.Model = model
+```
+
+The copy is shallow. `Messages` in both still point to the same data, so the code never edits that data afterwards.
+
+A `range` loop also copies each element. When the code needs a pointer to the real element, it uses the index, as in `index` in `policy.go`:
+
+```go
+for i := range items {
+	id := name(&items[i])
+```
+
+### Errors are return values
+
+Go has no `try`/`catch` for normal failures. A function returns the error as its last result, and the caller handles it at once:
+
+```go
+snapshot, err := loadSnapshot(getenv)
+if err != nil {
+	return err
+}
+```
+
+This looks repetitive, but every exit is visible. In C#, any line may throw, and the reader cannot see it.
+
+| Go | C# |
+| --- | --- |
+| `fmt.Errorf("policy: decode snapshot: %w", err)` | `new Exception("...", inner)` |
+| `errors.Is(err, policy.ErrRegionNotAllowed)` | `catch` for one known error, looking through inner exceptions |
+| `errors.AsType[*http.MaxBytesError](err)` | `ex is MaxBytesException e`, looking through inner exceptions |
+| `_ = resp.Body.Close()` | Deliberately ignoring a result |
+
+This project has two kinds of error on purpose. `error` is for internal details, and `*api.Error` is safe to show to clients. Code must convert one into the other explicitly, so internal text cannot leak by accident.
+
+> **Trap.** An interface holding a nil pointer is not equal to `nil`. If a function returned a nil `*api.Error` through the type `error`, then `err != nil` would be true. That is why functions such as `ParseRequest` return `*api.Error` itself.
+
+### `defer`
+
+`defer` runs a call when the function returns, whatever the exit path. Several of them run in reverse order.
+
+```go
+b.mu.Lock()
+defer b.mu.Unlock()
+```
+
+This is C#'s `lock (_mu) { ... }`. Unlike a C# lock, a Go `sync.Mutex` cannot be locked twice by the same goroutine. That would deadlock.
+
+One line in `chat` is easy to misread:
+
+```go
+defer context.AfterFunc(s.life, func() { cancel(errShutdown) })()
+```
+
+`AfterFunc` runs **now** and registers a callback for shutdown. It returns a function that removes the callback, and only that last call, the final `()`, is deferred. In C#:
+
+```csharp
+using var registration = life.Register(() => Cancel(Reason.Shutdown));
+```
+
+### Interfaces are satisfied automatically
+
+A type never says `: IReader`. Having the right methods is enough. `io.Reader` needs one method, so this small type can be passed anywhere a stream is expected:
+
+```go
+func (r watchedReader) Read(p []byte) (int, error) {
+	r.dog.start()
+	defer r.dog.stop()
+	return r.source.Read(p)
+}
+```
+
+Go style is to keep interfaces small, and to add one only when there are two real implementations. That is why this code has no `IPolicyService` or `IGatewayServer`.
+
+### Generics
+
+They work as in C#, with square brackets. `index` builds a dictionary for four different types and rejects empty or duplicate names:
+
+```go
+func index[T any](kind string, items []T, name func(*T) string) (map[string]*T, error) {
+```
+
+```csharp
+static Dictionary<string, T> Index<T>(string kind, IList<T> items, Func<T, string> name)
+```
+
+## 3. Design patterns in this code
+
+| Pattern | Where | Why |
+| --- | --- | --- |
+| Composition root | `run` in `main.go` | One place creates and connects everything |
+| Constructor injection | `server.New` | Dependencies are visible, with no container |
+| Middleware | `Server.handle` | Every request gets an ID, a trace, and one log line |
+| Context object | `exchange` | Holds the state of one request |
+| Immutable snapshot | `policy.Snapshot` | Safe to read from many requests without locks |
+| Parse once, then trust | `policy.Parse`, `api.ParseRequest` | Bad data stops at the edge |
+| Decorator | `watchedReader` | Adds a timeout to any stream |
+| Producer and consumer | `receive` and `relayStream` | Reads and writes at the same time, without a queue |
+| Functional options | OpenTelemetry's `sdktrace.With...`, `json.RejectUnknownMembers(true)` | Optional settings without overloads |
+
+### Composition root and injection
+
+```go
+func run(ctx context.Context, getenv func(string) string, output io.Writer) error {
+```
+
+`main` only calls `run` with the real environment. Tests call `run` with a fake `getenv` and an in-memory output. **Passing a function is the simplest form of dependency injection**: in C# you might define `IEnvironment`, while here a `Func<string, string>` is enough.
+
+There is no DI container. `server.New(config, snapshot, logger, tracers)` is an ordinary call, so a missing dependency is a compile error and not a runtime one.
+
+### Middleware
+
+`handle` takes a function and returns a new one that adds behavior around it:
+
+```go
+func (s *Server) handle(name string, next func(*exchange)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		// ...
+		defer ex.record(name, started)
+		next(ex)
+	}
+}
+```
+
+`defer` guarantees the log line even if `next` panics. The outcome starts as `"panic"` and is replaced on every normal path, so a crash is never logged as a success.
+
+### Context object
+
+`exchange` keeps the request, the response writer, and the fields that will be logged. Handlers set fields as they learn them, and `record` writes them once at the end. One request makes one log line, which is easier to search than many small ones.
+
+It also remembers whether the headers were sent, in `committed`. After that point the status code cannot change, so `fail` sends the error inside the stream instead.
+
+### Immutable snapshot, parsed once
+
+`policy.Parse` either returns a snapshot that is fully valid, or an error that stops startup. After that nothing changes it, so all requests read it without locks. The C# equivalent is a singleton built from `ImmutableDictionary`, validated in its factory.
+
+`Parse` also **fails fast**: if the policy contains something this version cannot enforce, such as limits, the gateway refuses to start. Ignoring it would let an administrator believe that a limit is active.
+
+### Patterns left out on purpose
+
+- **A provider interface.** Only one kind of provider exists today. The interface comes with the first real one, when its shape is known.
+- **Repository, mediator, and service layers.** There is no database here, and one call path does not need indirection.
+
+## 4. Concurrency and streaming
+
+### Goroutines instead of `async`/`await`
+
+A goroutine is a very cheap thread managed by Go. The code looks blocking, but a waiting goroutine does not hold an operating system thread. The result is similar to `await`, without marking every method as `async`.
+
+`net/http` already runs each connection in its own goroutine, so handlers can simply wait.
+
+### Context: cancellation that carries a reason
+
+`context.Context` is passed as the first argument, like a `CancellationToken`. A child context is cancelled when its parent is, like a linked token source.
+
+```go
+ctx, cancel := context.WithCancelCause(ex.r.Context())
+defer cancel(nil)
+ctx, release := context.WithTimeoutCause(ctx, s.config.RequestTimeout, errDeadline)
+defer release()
+```
+
+Four things can stop a request here, and each must be reported differently:
+
+| What happened | How it reaches the context | Logged outcome |
+| --- | --- | --- |
+| The client left | `net/http` cancels the request's context | `client_cancelled` |
+| The request took too long | Timeout with `errDeadline` | `deadline` |
+| The provider went silent | The watchdog calls `cancel(errProviderIdle)` | `provider_error`, or `partial` after output was sent |
+| The gateway is stopping | `s.life` triggers `cancel(errShutdown)` | `shutdown` |
+
+`context.Cause(ctx)` returns the first reason, and `abort` turns it into the right error. A C# `CancellationToken` has no built-in reason, so you would check several token sources one by one.
+
+### Channels: one goroutine reads, the other writes
+
+A stream has two slow sides. The gateway must notice a silent provider and still send a keep-alive to the client. One loop that waits for the provider cannot do both, so the work is split:
+
+- `receive` reads from the provider and puts events on a channel.
+- `relayStream` takes events from the channel and writes to the client. It is the only one that writes a response.
+
+```go
+items := make(chan received)
+go ex.receive(ctx, cancel, request, items)
+```
+
+This channel has **no buffer**: a send waits until the other side takes the item. If the client is slow, `relayStream` is slow, `receive` stops reading, and TCP slows the provider down. This is **backpressure**, and it keeps memory small however long the answer is. The nearest C# code is `Channel.CreateBounded<Received>(1)`, which can hold one item.
+
+### `select`: wait for whichever comes first
+
+```go
+select {
+case item, open = <-items:
+case <-silence.C:
+	if err := ex.sendEvent(": keep-alive\n\n"); err != nil {
+		// ...
+	}
+	silence.Reset(interval)
+	continue
+}
+```
+
+This is close to `await Task.WhenAny(nextItem, silenceTimer)`. The difference is that `select` takes only the winner, so no unfinished read is left behind.
+
+`open` is false when the channel is closed and empty, as when `ReadAllAsync` ends.
+
+### Never leave a goroutine behind
+
+A goroutine that waits forever is a leak. Two safeguards prevent it here. Either one is enough today, so a later change to one of them does not cause a leak at once.
+
+**Every send can be abandoned.** `give` in `receive` waits for the reader or for cancellation, never for the reader alone:
+
+```go
+select {
+case out <- item:
+	return true
+case <-ctx.Done():
+	return false
+}
+```
+
+**The parent waits for the child.** On every exit, `relayStream` cancels and then reads until the channel closes:
+
+```go
+defer func() {
+	cancel(nil)
+	for range items { //nolint:revive // wait for the receiver to exit
+	}
+}()
+```
+
+In `receive`, `defer close(out)` is registered first, so it runs **last**, after the provider connection is closed. When the loop above ends, everything has been cleaned up. In C# this would be `cts.Cancel(); await receiverTask;`.
+
+> **Trap.** `net/http` recovers a panic in the handler's own goroutine. A panic in a goroutine you start yourself, such as `receive`, **stops the whole process**. In C#, an exception in a forgotten `Task` does not. Keep such goroutines small, and return errors instead of panicking.
+
+### The watchdog: a timeout for one wait
+
+`HttpClient.Timeout` in C# covers a whole call. A stream may correctly last minutes, so the useful question is "how long has the provider been silent?".
+
+`watchdog` starts a timer before each read and stops it afterwards. Time spent waiting for a slow *client* is not counted, so the provider is not blamed for it. `watchedReader` adds this around any `io.Reader`, as a decorator over `Stream` would.
+
+### Sharing data safely
+
+| Data | Protection |
+| --- | --- |
+| `Snapshot` | Never changes after `Parse` |
+| `Server.ready` | `atomic.Bool`, like `Volatile` or `Interlocked` |
+| `exchange` | Changed by one goroutine only. `receive` just reads fields that were set before it started |
+| `syncBuffer` in tests | `sync.Mutex` |
+
+The race detector (`go test -race`) reports unsafe access while tests run. .NET has no built-in equivalent.
+
+### Graceful shutdown
+
+`Shutdown` in `server.go` works in steps, like `IHostApplicationLifetime` with a shutdown timeout:
+
+1. Readiness turns false, so a load balancer stops sending traffic.
+2. The server takes no new connections and lets active requests finish.
+3. When the drain time ends, `s.endLife()` cancels the rest. Clients receive an explicit error and not a cut connection.
+4. If some connections still do not close, they are closed by force and logged.
+
+## 5. Smaller techniques worth knowing
+
+**Unknown outcome.** `send` uses `httptrace` to learn whether the request headers were written. If they were not, the provider certainly did not run the request. If they were, it may have run and been billed, so the client is told not to retry automatically.
+
+**Reading with a limit.** `io.LimitReader(resp.Body, limit+1)` reads one byte more than allowed. If that byte arrives, the response is too large. Without the extra byte, "exactly at the limit" and "too large" would look the same.
+
+**Constant-time comparison.** `subtle.ConstantTimeCompare` is C#'s `CryptographicOperations.FixedTimeEquals`. An unknown key is also compared, with zeros, so its response time does not reveal that it is unknown.
+
+**A local type to avoid recursion.** In `request.go`, `type plain Part` creates a type with the same fields but none of the methods. Decoding into it does not call the custom decoder again. A C# `JsonConverter` has the same problem when it calls the serializer for its own type.
+
+**Sorted map keys.** Go changes map iteration order on purpose. `slices.Sorted(maps.Keys(fields))` makes the error for a bad request the same every time.
+
+## 6. How the tests work
+
+| Go | C# with xUnit |
+| --- | --- |
+| `func TestName(t *testing.T)` | `[Fact]` |
+| A table of cases with `t.Run(name, ...)` | `[Theory]` with `[InlineData]` |
+| `t.Errorf` | Records a failure and continues |
+| `t.Fatal` | Records a failure and stops this test |
+| `t.Cleanup(f)` | `Dispose` |
+| `t.Helper()` | Reports the caller's line, not the helper's |
+
+There is no assertion library. Tests use plain `if`.
+
+`start` in [`harness_test.go`](../../gateway/internal/server/harness_test.go) runs the real gateway against a real fake provider over local TCP, like `WebApplicationFactory` with a real port. Nothing is mocked, because broken connections and slow clients are exactly what has to be tested.
+
+## 7. Learn by trying
+
+Run these from `gateway/`. Predict the result first.
+
+1. Watch one behavior at a time:
+
+   ```sh
+   go test ./internal/server -run TestAcceptance04 -v
+   ```
+
+2. In `receive`, replace the body of `give` with `out <- item; return true`, and run `go test ./internal/server`. The tests still pass. Which other safeguard helps? If you also delete the `for range items` loop in `relayStream`, a goroutine leaks when a write to the client fails. No test catches that today. How would you write one?
+3. In `relayStream`, change `if !finish {` to `if false {`. Which test fails, and what would a client wrongly believe?
+4. In `chat`, remove the `context.AfterFunc` line and run `go test ./internal/server -run TestAcceptance08`. Which of its two tests fails?
+5. Start the gateway as described in its [README](../../gateway/README.md), and stop it with Ctrl+C during a stream.
+
+Undo each change with `git restore internal/server/chat.go`. That discards all uncommitted edits in the file.
+
+## 8. Further reading
+
+- [A Tour of Go](https://go.dev/tour/): basics, in the browser
+- [Effective Go](https://go.dev/doc/effective_go): style and idioms
+- [Pipelines and cancellation](https://go.dev/blog/pipelines): the pattern behind `receive` and `relayStream`
+- [ADR-0006](../adr/0006-gateway-foundations.md): why this gateway uses the standard library

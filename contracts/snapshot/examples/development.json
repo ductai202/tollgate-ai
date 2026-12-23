@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "version": 1,
+  "issued_at": "2026-12-24T00:00:00Z",
+  "keys": [
+    {
+      "id": "k_dev",
+      "secret_sha256": "bc749e7e64d800f124f22b87d8899b0d0c80be59acb36ba988eab99a7bdde6a6",
+      "tenant_id": "t_dev",
+      "project_id": "p_dev",
+      "expires_at": null,
+      "aliases": ["chat-default"]
+    }
+  ],
+  "limits": [],
+  "tenants": [
+    { "id": "t_dev", "allowed_regions": ["local"], "allowed_retention": ["zero"] }
+  ],
+  "aliases": [
+    {
+      "name": "chat-default",
+      "strategy": "static",
+      "default_max_output_tokens": 1024,
+      "retry_uncertain": false,
+      "deployments": [{ "id": "d_fake", "priority": 1 }]
+    }
+  ],
+  "deployments": [
+    {
+      "id": "d_fake",
+      "provider": "fake",
+      "region": "local",
+      "base_url": "http://127.0.0.1:9090",
+      "upstream_model": "fake-1",
+      "credential_ref": "none",
+      "retention": "zero",
+      "context_tokens": 128000,
+      "capabilities": ["tools", "tool_choice_forced", "parallel_tool_calls", "temperature", "top_p", "json_object", "json_schema"],
+      "price": { "version": 1, "input_micro_usd_per_mtok": 0, "output_micro_usd_per_mtok": 0 }
+    }
+  ]
+}

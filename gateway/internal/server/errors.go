@@ -1,0 +1,78 @@
+package server
+
+import (
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/ductai202/tollgate-ai/gateway/internal/api"
+)
+
+func errInvalidKey() *api.Error {
+	return &api.Error{Status: http.StatusUnauthorized, Type: "authentication_error", Code: "invalid_api_key", Message: "The API key is missing or not valid."}
+}
+
+func errNotFound() *api.Error {
+	return &api.Error{Status: http.StatusNotFound, Type: "invalid_request_error", Code: "not_found", Message: "This method and path are not supported."}
+}
+
+func errTooLarge(limit int64) *api.Error {
+	return &api.Error{Status: http.StatusRequestEntityTooLarge, Type: "invalid_request_error", Code: "request_too_large", Message: "The request body is larger than " + strconv.FormatInt(limit, 10) + " bytes."}
+}
+
+func errSlowBody() *api.Error {
+	return &api.Error{Status: http.StatusRequestTimeout, Type: "invalid_request_error", Code: "request_timeout", Message: "The request body did not arrive in time."}
+}
+
+func errModel() *api.Error {
+	return &api.Error{Status: http.StatusForbidden, Type: "permission_error", Code: "model_not_allowed", Param: "model", Message: "This key cannot use the requested model, or it does not exist."}
+}
+
+func errRegion() *api.Error {
+	return &api.Error{Status: http.StatusForbidden, Type: "permission_error", Code: "region_not_allowed", Param: "model", Message: "Data residency rules do not allow this model."}
+}
+
+func errCapability(param string) *api.Error {
+	return &api.Error{Status: http.StatusBadRequest, Type: "invalid_request_error", Code: "no_capable_deployment", Param: param, Message: "The requested model does not support this parameter or value."}
+}
+
+func errProvider(message string, noRetry bool) *api.Error {
+	return &api.Error{Status: http.StatusBadGateway, Type: "provider_error", Code: "provider_error", Message: message, NoRetry: noRetry}
+}
+
+func errUnknownOutcome() *api.Error {
+	return &api.Error{Status: http.StatusBadGateway, Type: "provider_error", Code: "provider_outcome_unknown", NoRetry: true, Message: "The provider stopped responding. It may still have processed and billed the request."}
+}
+
+func errInterrupted() *api.Error {
+	return &api.Error{Status: http.StatusBadGateway, Type: "provider_error", Code: "stream_interrupted", NoRetry: true, Message: "The response ended before it was finished."}
+}
+
+func errDeadlineExceeded() *api.Error {
+	return &api.Error{Status: http.StatusGatewayTimeout, Type: "provider_error", Code: "deadline_exceeded", NoRetry: true, Message: "The request took too long. The provider may still have processed and billed it."}
+}
+
+// errFromStatus maps a provider's status. The provider's own text is withheld,
+// because it can reveal account details.
+func errFromStatus(status int, retryAfter string) *api.Error {
+	switch {
+	case status == http.StatusTooManyRequests || status == http.StatusServiceUnavailable || status == 529:
+		return &api.Error{
+			Status: http.StatusServiceUnavailable, Type: "provider_error", Code: "no_healthy_deployment",
+			Message: "The provider is overloaded or limiting requests.", RetryAfter: parseRetryAfter(retryAfter),
+		}
+	case status >= 500:
+		return errProvider("The provider failed to process the request.", false)
+	default:
+		return errProvider("The provider refused the request.", true)
+	}
+}
+
+func parseRetryAfter(value string) time.Duration {
+	const longest = 3600
+	seconds, err := strconv.Atoi(value)
+	if err != nil || seconds < 0 {
+		return 0
+	}
+	return time.Duration(min(seconds, longest)) * time.Second
+}

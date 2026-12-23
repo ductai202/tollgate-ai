@@ -1,0 +1,79 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/json/v2"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptrace"
+	"sync/atomic"
+	"time"
+
+	"github.com/ductai202/tollgate-ai/gateway/internal/api"
+	"github.com/ductai202/tollgate-ai/gateway/internal/policy"
+)
+
+func newUpstreamClient(config Config) *http.Client {
+	return &http.Client{
+		Transport: &http.Transport{
+			// No Proxy: an environment variable must not be able to redirect traffic.
+			DialContext:         (&net.Dialer{Timeout: config.ConnectTimeout, KeepAlive: 15 * time.Second}).DialContext,
+			TLSHandshakeTimeout: config.ConnectTimeout,
+			ForceAttemptHTTP2:   true,
+			MaxIdleConnsPerHost: 256,
+			IdleConnTimeout:     90 * time.Second,
+		},
+		// A redirect could leave the host allowlist.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+}
+
+// send posts a request. The second result reports whether the provider may have
+// received it, which decides if a failure is certain or not.
+func (s *Server) send(ctx context.Context, deployment *policy.Deployment, request *api.ChatRequest) (*http.Response, bool, error) {
+	body, err := json.Marshal(request)
+	if err != nil {
+		return nil, false, err
+	}
+	var sent atomic.Bool
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{WroteHeaders: func() { sent.Store(true) }})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, deployment.BaseURL+"/v1/chat/completions", bytes.NewReader(body))
+	if err != nil {
+		return nil, false, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := s.upstream.Do(req)
+	return resp, sent.Load(), err
+}
+
+// watchdog calls expire when a single wait lasts longer than limit. Time spent
+// elsewhere, such as waiting for a slow client, does not count.
+type watchdog struct {
+	timer *time.Timer
+	limit time.Duration
+}
+
+func newWatchdog(limit time.Duration, expire func()) *watchdog {
+	w := &watchdog{timer: time.AfterFunc(limit, expire), limit: limit}
+	w.timer.Stop()
+	return w
+}
+
+func (w *watchdog) start() { w.timer.Reset(w.limit) }
+func (w *watchdog) stop()  { w.timer.Stop() }
+
+// reader wraps r so that each Read is a watched wait.
+func (w *watchdog) reader(r io.Reader) io.Reader { return watchedReader{r, w} }
+
+type watchedReader struct {
+	source io.Reader
+	dog    *watchdog
+}
+
+func (r watchedReader) Read(p []byte) (int, error) {
+	r.dog.start()
+	defer r.dog.stop()
+	return r.source.Read(p)
+}

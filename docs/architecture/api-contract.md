@@ -3,7 +3,7 @@
 - Status: Approved on 2026-12-24
 - Date: 2026-12-23
 
-This describes the intended contract. The OpenAPI document in `contracts/` becomes the source of truth in Phase 2.
+The [OpenAPI document](../../contracts/openapi/gateway.v1.yaml) is the source of truth for what the gateway accepts and returns today. Tests keep its field list and error codes identical to the code. This page explains the reasoning, and describes later phases too.
 
 The surface is a **subset of OpenAI chat completions**. Compatibility is claimed only for behavior covered by conformance tests, which run the official OpenAI Python and TypeScript SDKs against the gateway.
 
@@ -15,7 +15,7 @@ The surface is a **subset of OpenAI chat completions**. Compatibility is claimed
 | `GET /v1/models` | Aliases this key may use |
 | `GET /livez`, `GET /readyz` | Probes, on a separate internal port |
 
-Authentication is `Authorization: Bearer tgw_<key id>_<secret>`. The key ID finds the record. The secret holds 256 random bits.
+Authentication is `Authorization: Bearer tgw_<key id>_<secret>`. The key ID finds the record. The secret holds 256 random bits, written as 64 hexadecimal characters.
 
 ## Request fields
 
@@ -68,10 +68,13 @@ A stream may fall back after its headers are sent, so the final deployment and a
 | 400 | `invalid_request`, `unknown_parameter`, `unsupported_parameter`, `no_capable_deployment`, `context_length_exceeded` | Fix the request |
 | 401 | `invalid_api_key` | Use a valid key. Missing, unknown, expired, and revoked keys look the same |
 | 403 | `model_not_allowed`, `region_not_allowed` | Ask an administrator |
+| 404 | `not_found` | Check the method and path |
+| 408 | `request_timeout` | Send the body faster |
 | 413 | `request_too_large` (default limit 2 MiB) | Send less |
 | 429 | `rate_limited`, `concurrency_limited`, `token_rate_limited` | Wait for `retry-after` |
 | 429 | `budget_exceeded`, with `x-should-retry: false` | Not retry automatically |
 | 502 | `provider_error`, `provider_outcome_unknown` | Decide. The call may have been billed |
+| In stream | `stream_interrupted`, or another 5xx code | Treat the output as incomplete |
 | 503 | `policy_expired`, `admission_unavailable`, `no_healthy_deployment` | Retry later |
 | 504 | `deadline_exceeded` | Decide. The call may have been billed |
 
