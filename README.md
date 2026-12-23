@@ -2,7 +2,7 @@
 
 An enterprise, multi-tenant AI gateway that gives applications and AI agents one secure, observable, cost-governed interface to multiple LLM providers.
 
-> **Status: Phase 0, repository scaffold.** Nothing is implemented yet. This README describes intent. Features will be listed as available only once they are tested, with evidence in [`docs/evidence`](docs/evidence).
+> **Status: Phase 2 in progress, design approved.** Nothing is implemented yet. This README describes intent. Features will be listed as available only once they are tested, with evidence in [`docs/evidence`](docs/evidence).
 
 ## Intended design
 
@@ -16,6 +16,15 @@ An enterprise, multi-tenant AI gateway that gives applications and AI agents one
 Supporting infrastructure: PostgreSQL (authoritative state) and Redis (distributed admission control). Other infrastructure is added only when a workload justifies it.
 
 The data plane never calls the control plane synchronously per LLM request. It serves traffic from versioned, validated policy snapshots.
+
+## Design documents
+
+- [Product requirements](docs/PRD.md)
+- [Architecture](docs/architecture/README.md), [API contract](docs/architecture/api-contract.md), and [data model](docs/architecture/data-model.md)
+- [Invariants and failure scenarios](docs/architecture/invariants-and-failures.md)
+- [Threat model](docs/security/threat-model.md)
+- [Architecture decisions](docs/adr/README.md)
+- [Roadmap and acceptance tests](docs/ROADMAP.md)
 
 ## Repository layout
 
@@ -36,9 +45,9 @@ Unit and integration tests live next to the code they cover.
 
 | Phase | Scope | Status |
 | --- | --- | --- |
-| 0 | Repository and environment investigation | In progress |
-| 1 | PRD, architecture, ADRs, threat model, acceptance criteria | Not started |
-| 2 | Minimal Go gateway, fake provider, API contract | Not started |
+| 0 | Repository and environment investigation | Done |
+| 1 | PRD, architecture, ADRs, threat model, acceptance criteria | Done |
+| 2 | Minimal Go gateway, fake provider, API contract | In progress |
 | 3 | Real provider adapters and streaming correctness | Not started |
 | 4 | .NET control plane, tenant and API-key management | Not started |
 | 5 | Distributed quotas, budgets, usage ledger | Not started |
