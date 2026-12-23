@@ -40,6 +40,7 @@ The data plane never calls the control plane synchronously per LLM request. It s
 - [Threat model](docs/security/threat-model.md)
 - [Architecture decisions](docs/adr/README.md)
 - [Roadmap and acceptance tests](docs/ROADMAP.md)
+- [Reading the gateway code as a C# developer](docs/guides/go-for-csharp-developers.md)
 
 ## Repository layout
 

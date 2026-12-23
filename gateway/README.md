@@ -62,6 +62,8 @@ docker run --rm -v "$PWD:/src:ro" -w /src/gateway golang:1.27.5 go test -race ./
 
 ## Layout
 
+New to Go? [Reading the gateway code as a C# developer](../docs/guides/go-for-csharp-developers.md) explains the techniques and patterns used here.
+
 | Package | Responsibility |
 | --- | --- |
 | `internal/server` | Request lifecycle, streaming, cancellation, shutdown |
