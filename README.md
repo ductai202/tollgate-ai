@@ -2,7 +2,22 @@
 
 An enterprise, multi-tenant AI gateway that gives applications and AI agents one secure, observable, cost-governed interface to multiple LLM providers.
 
-> **Status: Phase 2 in progress, design approved.** Nothing is implemented yet. This README describes intent. Features will be listed as available only once they are tested, with evidence in [`docs/evidence`](docs/evidence).
+> **Status: Phase 2 under review.** A minimal Go gateway works against a scripted fake provider. There are no real providers, limits, budgets, or control plane yet, so it is not ready for real use. The rest of this README describes the intended design.
+>
+> What has been tested, and how: [Phase 2 evidence](docs/evidence/phase-2.md).
+
+## Try it
+
+With Docker running, from the repository root:
+
+```sh
+docker compose -f deploy/compose/compose.yaml up --build --detach
+sh tests/e2e/smoke.sh
+```
+
+The [gateway README](gateway/README.md) shows how to send requests and trigger failures.
+
+The [admin console design](docs/design/console/README.md) shows mockups of the planned console.
 
 ## Intended design
 
@@ -47,7 +62,7 @@ Unit and integration tests live next to the code they cover.
 | --- | --- | --- |
 | 0 | Repository and environment investigation | Done |
 | 1 | PRD, architecture, ADRs, threat model, acceptance criteria | Done |
-| 2 | Minimal Go gateway, fake provider, API contract | In progress |
+| 2 | Minimal Go gateway, fake provider, API contract | In review |
 | 3 | Real provider adapters and streaming correctness | Not started |
 | 4 | .NET control plane, tenant and API-key management | Not started |
 | 5 | Distributed quotas, budgets, usage ledger | Not started |

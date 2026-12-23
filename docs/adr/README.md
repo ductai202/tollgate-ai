@@ -13,6 +13,7 @@ Accepted ADRs are not rewritten. A later ADR supersedes them.
 | [0003](0003-admission-and-ledger.md) | Admission in Redis, ledger in PostgreSQL | Accepted |
 | [0004](0004-failover-commit-points.md) | Allow failover only before content commit | Accepted |
 | [0005](0005-strict-compatibility.md) | Reject what cannot be honored | Accepted |
+| [0006](0006-gateway-foundations.md) | Standard library gateway, and a separate fake provider | Proposed |
 
 ## Backlog
 
@@ -20,8 +21,6 @@ Each is written at the start of the phase that needs it.
 
 | Topic | Current leaning | Phase |
 | --- | --- | --- |
-| Go HTTP stack | Standard library `net/http`, no framework | 2 |
-| Fake provider as a separate process | Yes, so failures cross a real network | 2 |
 | Provider SDKs or direct HTTP | Direct HTTP, for control over streaming and retries | 3 |
 | Token estimation | Size-based with a measured margin, no tokenizer per provider | 5 |
 | Administrator authentication | Validate OIDC tokens from the start, no local passwords | 4 |

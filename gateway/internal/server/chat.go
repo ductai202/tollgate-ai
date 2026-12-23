@@ -1,0 +1,337 @@
+package server
+
+import (
+	"context"
+	"encoding/json/v2"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"strconv"
+	"time"
+
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
+
+	"github.com/ductai202/tollgate-ai/gateway/internal/api"
+	"github.com/ductai202/tollgate-ai/gateway/internal/policy"
+	"github.com/ductai202/tollgate-ai/gateway/internal/sse"
+)
+
+func (s *Server) chat(ex *exchange) {
+	key, apiErr := ex.authenticate()
+	if apiErr != nil {
+		ex.fail(outcomeRejected, apiErr)
+		return
+	}
+	body, apiErr := ex.readBody()
+	if apiErr != nil {
+		ex.fail(outcomeRejected, apiErr)
+		return
+	}
+	request, apiErr := api.ParseRequest(body)
+	if apiErr != nil {
+		ex.fail(outcomeRejected, apiErr)
+		return
+	}
+	ex.stream = request.Stream
+	route, apiErr := s.route(key, request)
+	if apiErr != nil {
+		ex.fail(outcomeRejected, apiErr)
+		return
+	}
+	ex.route = route
+	limit := route.Alias.DefaultMaxOutputTokens
+	ex.w.Header().Set("X-Tollgate-Max-Output-Tokens", strconv.FormatInt(request.MaxOutput(limit), 10))
+
+	ctx, cancel := context.WithCancelCause(ex.r.Context())
+	defer cancel(nil)
+	ctx, release := context.WithTimeoutCause(ctx, s.config.RequestTimeout, errDeadline)
+	defer release()
+	defer context.AfterFunc(s.life, func() { cancel(errShutdown) })()
+
+	ctx, span := s.tracer.Start(ctx, "provider.call", trace.WithSpanKind(trace.SpanKindClient), trace.WithAttributes(
+		attribute.String("tollgate.deployment", route.Deployment.ID),
+		attribute.String("tollgate.region", route.Deployment.Region),
+	))
+	defer func() {
+		span.SetAttributes(attribute.Int("tollgate.provider_status", ex.providerStatus))
+		if ex.outcome != outcomeCompleted {
+			span.SetStatus(codes.Error, ex.outcome)
+		}
+		span.End()
+	}()
+
+	upstream := request.Upstream(route.Deployment.UpstreamModel, limit)
+	if request.Stream {
+		ex.relayStream(ctx, cancel, upstream, request.IncludeUsage())
+	} else {
+		ex.relay(ctx, upstream)
+	}
+}
+
+func (ex *exchange) readBody() ([]byte, *api.Error) {
+	config := ex.server.config
+	// net/http clears this deadline once the body has been read.
+	_ = http.NewResponseController(ex.w).SetReadDeadline(time.Now().Add(config.BodyTimeout))
+	body, err := io.ReadAll(http.MaxBytesReader(ex.w, ex.r.Body, config.MaxRequestBytes))
+	if tooLarge, ok := errors.AsType[*http.MaxBytesError](err); ok {
+		return nil, errTooLarge(tooLarge.Limit)
+	}
+	if err != nil {
+		return nil, errSlowBody()
+	}
+	return body, nil
+}
+
+func (s *Server) route(key *policy.Key, request *api.ChatRequest) (policy.Route, *api.Error) {
+	route, err := s.snapshot.Resolve(key, request.Model)
+	switch {
+	case errors.Is(err, policy.ErrRegionNotAllowed):
+		return policy.Route{}, errRegion()
+	case err != nil:
+		return policy.Route{}, errModel()
+	}
+	for _, need := range request.Requirements() {
+		if !route.Deployment.Supports(need.Capability) {
+			return policy.Route{}, errCapability(need.Param)
+		}
+	}
+	return route, nil
+}
+
+// abort ends the exchange after a failed provider call. sent reports whether the
+// provider may have received the request, and output whether the client has
+// already received part of the answer.
+func (ex *exchange) abort(ctx context.Context, err error, sent, output bool) {
+	switch cause := context.Cause(ctx); {
+	case errors.Is(cause, errDeadline):
+		ex.fail(outcomeDeadline, errDeadlineExceeded())
+		return
+	case errors.Is(cause, errShutdown):
+		ex.fail(outcomeShutdown, unfinished(ex.committed))
+		return
+	case ex.r.Context().Err() != nil:
+		ex.outcome = outcomeCancelled // nobody is left to tell
+		return
+	case errors.Is(cause, errProviderIdle):
+		ex.detail = cause.Error()
+	default:
+		if transport, ok := errors.AsType[*net.OpError](err); ok {
+			ex.detail = transport.Error()
+		}
+	}
+	switch {
+	case output:
+		ex.fail(outcomePartial, errInterrupted())
+	case !sent:
+		ex.fail(outcomeProviderError, errProvider("The provider could not be reached.", false))
+	default:
+		ex.fail(outcomeProviderError, errUnknownOutcome())
+	}
+}
+
+func unfinished(committed bool) *api.Error {
+	if committed {
+		return errInterrupted()
+	}
+	return errUnknownOutcome()
+}
+
+func (ex *exchange) relay(ctx context.Context, request *api.ChatRequest) {
+	resp, sent, err := ex.server.send(ctx, ex.route.Deployment, request)
+	if err != nil {
+		ex.abort(ctx, err, sent, false)
+		return
+	}
+	defer func() { _ = resp.Body.Close() }()
+	ex.providerStatus = resp.StatusCode
+	if resp.StatusCode != http.StatusOK {
+		ex.fail(outcomeProviderError, errFromStatus(resp.StatusCode, resp.Header.Get("Retry-After")))
+		return
+	}
+	limit := ex.server.config.MaxResponseBytes
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil {
+		ex.abort(ctx, err, true, false)
+		return
+	}
+	var completion api.Completion
+	if int64(len(raw)) > limit || json.Unmarshal(raw, &completion) != nil || !finished(completion) {
+		ex.fail(outcomeProviderError, errProvider("The provider sent an incomplete or invalid response.", true))
+		return
+	}
+	completion.ID, completion.Model = "chatcmpl-"+ex.requestID, ex.route.Alias.Name
+	ex.usage = completion.Usage
+	body, err := json.Marshal(completion)
+	if err != nil {
+		ex.fail(outcomeProviderError, errProvider("The provider sent an incomplete or invalid response.", true))
+		return
+	}
+	ex.respond(body)
+}
+
+func finished(c api.Completion) bool {
+	return len(c.Choices) == 1 && c.Choices[0].FinishReason != nil
+}
+
+type received struct {
+	event sse.Event
+	err   error
+	// refused is set when the provider answered with an error status.
+	refused *api.Error
+	status  int
+	sent    bool
+}
+
+// receive runs the provider side of a stream. It hands over one event at a time,
+// so a slow client slows down reading from the provider.
+func (ex *exchange) receive(ctx context.Context, cancel context.CancelCauseFunc, request *api.ChatRequest, out chan<- received) {
+	defer close(out)
+	give := func(item received) bool {
+		select {
+		case out <- item:
+			return true
+		case <-ctx.Done():
+			return false
+		}
+	}
+	config := ex.server.config
+	dog := newWatchdog(config.ProviderIdleTimeout, func() { cancel(errProviderIdle) })
+	defer dog.stop()
+
+	dog.start()
+	resp, sent, err := ex.server.send(ctx, ex.route.Deployment, request)
+	dog.stop()
+	if err != nil {
+		give(received{err: err, sent: sent})
+		return
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		give(received{status: resp.StatusCode, refused: errFromStatus(resp.StatusCode, resp.Header.Get("Retry-After"))})
+		return
+	}
+	events := sse.NewReader(dog.reader(resp.Body), config.MaxEventBytes)
+	for {
+		event, err := events.Next()
+		if !give(received{event: event, err: err, status: resp.StatusCode, sent: true}) || err != nil {
+			return
+		}
+	}
+}
+
+func (ex *exchange) relayStream(ctx context.Context, cancel context.CancelCauseFunc, request *api.ChatRequest, includeUsage bool) {
+	items := make(chan received)
+	go ex.receive(ctx, cancel, request, items)
+	defer func() {
+		cancel(nil)
+		for range items { //nolint:revive // wait for the receiver to exit
+		}
+	}()
+
+	interval := ex.server.config.KeepAliveInterval
+	silence := time.NewTimer(interval)
+	defer silence.Stop()
+	started, finish := false, false
+	for {
+		var item received
+		var open bool
+		select {
+		case item, open = <-items:
+		case <-silence.C:
+			if err := ex.sendEvent(": keep-alive\n\n"); err != nil {
+				ex.outcome = ex.writeFailure(err)
+				return
+			}
+			silence.Reset(interval)
+			continue
+		}
+		if open && item.status != 0 {
+			ex.providerStatus = item.status
+		}
+		switch {
+		case !open:
+			ex.abort(ctx, context.Cause(ctx), true, started)
+			return
+		case item.refused != nil:
+			ex.fail(outcomeProviderError, item.refused)
+			return
+		case item.err != nil:
+			ex.abort(ctx, item.err, item.sent, started)
+			return
+		case string(item.event.Data) == "[DONE]":
+			if !finish {
+				ex.abort(ctx, nil, true, started)
+				return
+			}
+			ex.outcome = outcomeCompleted
+			if err := ex.sendEvent("data: [DONE]\n\n"); err != nil {
+				ex.outcome = ex.writeFailure(err)
+			}
+			return
+		}
+
+		var chunk api.Chunk
+		if json.Unmarshal(item.event.Data, &chunk) != nil || chunk.Error != nil {
+			ex.abort(ctx, nil, true, started)
+			return
+		}
+		if chunk.Usage != nil {
+			ex.usage = chunk.Usage
+		}
+		for _, choice := range chunk.Choices {
+			finish = finish || choice.FinishReason != nil
+		}
+		if !includeUsage {
+			chunk.Usage = nil
+			if len(chunk.Choices) == 0 {
+				continue
+			}
+		}
+		chunk.ID, chunk.Model = "chatcmpl-"+ex.requestID, ex.route.Alias.Name
+		data, err := json.Marshal(chunk)
+		if err != nil {
+			ex.abort(ctx, nil, true, started)
+			return
+		}
+		if err := ex.sendEvent("data: " + string(data) + "\n\n"); err != nil {
+			ex.outcome = ex.writeFailure(err)
+			return
+		}
+		started = true
+		silence.Reset(interval)
+	}
+}
+
+func (ex *exchange) sendEvent(event string) error {
+	if !ex.committed {
+		header := ex.w.Header()
+		header.Set("Content-Type", "text/event-stream")
+		header.Set("Cache-Control", "no-cache")
+		header.Set("X-Accel-Buffering", "no") // stops nginx from holding events back
+		ex.committed, ex.status = true, http.StatusOK
+	}
+	return ex.write([]byte(event))
+}
+
+// write sends and flushes data, giving the client a bounded time to take it.
+func (ex *exchange) write(data []byte) error {
+	control := http.NewResponseController(ex.w)
+	if err := control.SetWriteDeadline(time.Now().Add(ex.server.config.WriteTimeout)); err != nil {
+		return err
+	}
+	if _, err := ex.w.Write(data); err != nil {
+		return err
+	}
+	return control.Flush()
+}
+
+func (ex *exchange) writeFailure(err error) string {
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		return outcomeStalled
+	}
+	return outcomeCancelled
+}

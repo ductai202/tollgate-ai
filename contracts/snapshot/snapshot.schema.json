@@ -1,0 +1,120 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ductai202/tollgate-ai/contracts/snapshot/snapshot.schema.json",
+  "title": "Policy snapshot",
+  "description": "Complete policy document served to the gateway. Contains key hashes, never provider credentials.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "version", "issued_at", "keys", "limits", "tenants", "aliases", "deployments"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "version": { "type": "integer", "minimum": 1 },
+    "issued_at": { "type": "string", "format": "date-time" },
+    "keys": { "type": "array", "items": { "$ref": "#/$defs/key" } },
+    "limits": { "type": "array", "items": { "$ref": "#/$defs/limit" } },
+    "tenants": { "type": "array", "items": { "$ref": "#/$defs/tenant" } },
+    "aliases": { "type": "array", "items": { "$ref": "#/$defs/alias" } },
+    "deployments": { "type": "array", "items": { "$ref": "#/$defs/deployment" } }
+  },
+  "$defs": {
+    "id": { "type": "string", "pattern": "^[a-z0-9_]{1,64}$" },
+    "retention": { "enum": ["zero", "30d"] },
+    "key": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "secret_sha256", "tenant_id", "project_id", "expires_at", "aliases"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "secret_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "tenant_id": { "$ref": "#/$defs/id" },
+        "project_id": { "$ref": "#/$defs/id" },
+        "expires_at": { "type": ["string", "null"], "format": "date-time" },
+        "aliases": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "limit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["scope", "id"],
+      "properties": {
+        "scope": { "enum": ["tenant", "project", "key"] },
+        "id": { "$ref": "#/$defs/id" },
+        "rpm": { "type": "integer", "minimum": 0 },
+        "burst": { "type": "integer", "minimum": 0 },
+        "tpm": { "type": "integer", "minimum": 0 },
+        "concurrency": { "type": "integer", "minimum": 0 },
+        "monthly_budget_micro_usd": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "tenant": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "allowed_regions", "allowed_retention"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "allowed_regions": { "type": "array", "items": { "type": "string" } },
+        "allowed_retention": { "type": "array", "items": { "$ref": "#/$defs/retention" } }
+      }
+    },
+    "alias": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "strategy", "default_max_output_tokens", "retry_uncertain", "deployments"],
+      "properties": {
+        "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$" },
+        "strategy": { "enum": ["static", "priority", "cost", "latency"] },
+        "default_max_output_tokens": { "type": "integer", "minimum": 1 },
+        "retry_uncertain": { "type": "boolean" },
+        "deployments": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "priority"],
+            "properties": {
+              "id": { "$ref": "#/$defs/id" },
+              "priority": { "type": "integer", "minimum": 1 }
+            }
+          }
+        }
+      }
+    },
+    "deployment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "provider", "region", "base_url", "upstream_model", "credential_ref", "retention", "context_tokens", "capabilities", "price"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "provider": { "enum": ["fake", "openai", "anthropic"] },
+        "region": { "type": "string", "minLength": 1 },
+        "base_url": { "type": "string", "format": "uri" },
+        "upstream_model": { "type": "string", "minLength": 1 },
+        "credential_ref": { "type": "string", "minLength": 1 },
+        "retention": { "$ref": "#/$defs/retention" },
+        "context_tokens": { "type": "integer", "minimum": 1 },
+        "capabilities": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "tools", "tool_choice_forced", "parallel_tool_calls", "strict_tools",
+              "temperature", "top_p", "seed", "frequency_penalty", "presence_penalty",
+              "json_object", "json_schema", "reasoning_effort", "mid_conversation_system"
+            ]
+          }
+        },
+        "price": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["version", "input_micro_usd_per_mtok", "output_micro_usd_per_mtok"],
+          "properties": {
+            "version": { "type": "integer", "minimum": 1 },
+            "input_micro_usd_per_mtok": { "type": "integer", "minimum": 0 },
+            "output_micro_usd_per_mtok": { "type": "integer", "minimum": 0 }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,91 @@
+"""Break the gateway on purpose and check that a test notices.
+
+Each mutation replaces one piece of source through `go test -overlay`, so the
+working tree is never modified. Usage: python tests/mutation/run.py [name ...]
+"""
+
+import json
+import pathlib
+import re
+import subprocess
+import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+
+GATEWAY = pathlib.Path(__file__).resolve().parents[2] / "gateway"
+
+CHAT, UPSTREAM = "internal/server/chat.go", "internal/server/upstream.go"
+EXCHANGE, SERVER = "internal/server/exchange.go", "internal/server/server.go"
+POLICY, REQUEST, SSE = "internal/policy/policy.go", "internal/api/request.go", "internal/sse/reader.go"
+
+# name: (what it breaks, file, original, replacement)
+MUTATIONS = {
+    "done-after-error": ("INV-06", EXCHANGE, r'string(body) + "\n\n"', r'string(body) + "\n\ndata: [DONE]\n\n"'),
+    "silent-interruption": ("INV-06", CHAT, "ex.fail(outcomePartial, errInterrupted())", "ex.outcome = outcomePartial"),
+    "ignore-missing-finish": ("INV-06", CHAT, "if !finish {", "if false {"),
+    "truncated-event-is-eof": ("FS-01", SSE, "err = io.ErrUnexpectedEOF", "err = io.EOF"),
+    "accept-expired-key": ("INV-03", POLICY, "!now.Before(*key.ExpiresAt)", "false"),
+    "accept-any-secret": ("INV-03", POLICY, "subtle.ConstantTimeCompare(actual[:], expected) != 1 || key == nil", "subtle.ConstantTimeCompare(actual[:], expected) > 1 || key == nil"),
+    "ignore-region": ("INV-02", POLICY, "!slices.Contains(tenant.AllowedRegions, deployment.Region)", "false"),
+    "ignore-retention": ("INV-02", POLICY, "!slices.Contains(tenant.AllowedRetention, deployment.Retention)", "false"),
+    "ignore-key-aliases": ("INV-03", POLICY, "|| !slices.Contains(key.Aliases, model)", ""),
+    "ignore-host-allowlist": ("T-05", POLICY, "if !slices.Contains(options.AllowedHosts, u.Host) {", "if false {"),
+    "follow-redirects": ("T-05", UPSTREAM, "CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },", ""),
+    "ignore-limits": ("fail closed", POLICY, "if len(s.Limits) > 0 {", "if false {"),
+    "drop-unknown-fields": ("INV-11", REQUEST, "json.Unmarshal(body, request, json.RejectUnknownMembers(true))", "json.Unmarshal(body, request)"),
+    "drop-supported-field": ("INV-11", REQUEST, "upstream.Model = model", "upstream.Model, upstream.TopP = model, nil"),
+    "ignore-capabilities": ("INV-11", CHAT, "if !route.Deployment.Supports(need.Capability) {", "if false {"),
+    "log-client-model": ("INV-10", CHAT, "ex.stream = request.Stream", "ex.stream, ex.detail = request.Stream, request.Model"),
+    "log-parse-error": ("INV-10", CHAT, "request, apiErr := api.ParseRequest(body)\n\tif apiErr != nil {", "request, apiErr := api.ParseRequest(body)\n\tif apiErr != nil {\n\t\tex.detail = apiErr.Message"),
+    "detach-provider-call": ("FS-10", UPSTREAM, "ctx = httptrace.WithClientTrace(ctx,", "ctx = httptrace.WithClientTrace(context.WithoutCancel(ctx),"),
+    "unbounded-buffer": ("FS-11", CHAT, "items := make(chan received)", "items := make(chan received, 1<<20)"),
+    "no-write-deadline": ("FS-11", CHAT, "time.Now().Add(ex.server.config.WriteTimeout)", "time.Time{}"),
+    "no-idle-timeout": ("FS-03", CHAT, "func() { cancel(errProviderIdle) }", "func() {}"),
+    "idle-counts-slow-client": ("FS-11", UPSTREAM, "\tdefer r.dog.stop()\n", ""),
+    "no-keep-alive": ("FS-04", CHAT, "time.NewTimer(interval)", "time.NewTimer(time.Hour)"),
+    "no-request-deadline": ("FS-12", CHAT, "s.config.RequestTimeout, errDeadline", "time.Hour, errDeadline"),
+    "abandon-on-shutdown": ("FS-21", SERVER, "\ts.endLife()\n", ""),
+    "no-drain": ("FS-21", SERVER, "err := s.public.Shutdown(drain)", "s.endLife()\n\terr := s.public.Shutdown(drain)"),
+    "leak-provider-text": ("T-10", CHAT, 'ex.fail(outcomeProviderError, errFromStatus(resp.StatusCode, resp.Header.Get("Retry-After")))', 'raw, _ := io.ReadAll(resp.Body)\n\t\tex.fail(outcomeProviderError, errProvider(string(raw), false))'),
+    "retry-uncertain": ("ADR-0004", "internal/server/errors.go", 'Code: "provider_outcome_unknown", NoRetry: true', 'Code: "provider_outcome_unknown", NoRetry: false'),
+    "wrong-policy-version": ("INV-13", EXCHANGE, 'slog.Int64("policy_version", ex.server.snapshot.Version)', 'slog.Int64("policy_version", 0)'),
+}
+
+
+def run(name):
+    guards, file, original, replacement = MUTATIONS[name]
+    source = GATEWAY / file
+    text = source.read_text(encoding="utf-8")
+    if text.count(original) != 1:
+        return name, guards, "INVALID", f"found {text.count(original)} matches in {file}"
+    with tempfile.TemporaryDirectory() as directory:
+        mutant = pathlib.Path(directory, "mutant.go")
+        mutant.write_text(text.replace(original, replacement), encoding="utf-8")
+        overlay = pathlib.Path(directory, "overlay.json")
+        overlay.write_text(json.dumps({"Replace": {str(source): str(mutant)}}), encoding="utf-8")
+        result = subprocess.run(
+            ["go", "test", "-vet=off", "-failfast", "-timeout=60s", f"-overlay={overlay}", "./internal/...", "./cmd/..."],
+            cwd=GATEWAY, capture_output=True, text=True, encoding="utf-8", errors="replace",
+        )
+    output = result.stdout + result.stderr
+    if "[build failed]" in output:
+        return name, guards, "INVALID", "does not compile"
+    if result.returncode == 0:
+        return name, guards, "SURVIVED", ""
+    failed = re.findall(r"^--- FAIL: (\w+)", output, re.M)
+    return name, guards, "caught", ", ".join(dict.fromkeys(failed)) or "timeout"
+
+
+def main():
+    names = sys.argv[1:] or list(MUTATIONS)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(run, names))
+    for name, guards, verdict, detail in results:
+        print(f"{verdict:8}  {name:24} {guards:12} {detail}")
+    caught = sum(verdict == "caught" for _, _, verdict, _ in results)
+    print(f"\n{caught} of {len(results)} caught")
+    return caught != len(results)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

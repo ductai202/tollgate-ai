@@ -1,0 +1,282 @@
+openapi: 3.1.0
+info:
+  title: Tollgate AI gateway
+  version: 1.0.0-phase2
+  description: >
+    A documented subset of OpenAI chat completions. A request field is either
+    honored or rejected by name. Nothing is dropped silently.
+servers:
+  - url: http://localhost:8080
+security:
+  - apiKey: []
+paths:
+  /v1/chat/completions:
+    post:
+      operationId: createChatCompletion
+      summary: Create a chat completion
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ChatCompletionRequest" }
+      responses:
+        "200":
+          description: >
+            A completion, or an event stream when `stream` is true. A stream is
+            complete only if it ends with `data: [DONE]`. If it fails after it has
+            started, its last event is an Error object and there is no `[DONE]`.
+          headers:
+            X-Request-Id: { $ref: "#/components/headers/RequestId" }
+            X-Tollgate-Policy-Version: { $ref: "#/components/headers/PolicyVersion" }
+            X-Tollgate-Max-Output-Tokens:
+              description: Output limit sent to the provider.
+              schema: { type: integer }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ChatCompletion" }
+            text/event-stream:
+              schema:
+                description: Each data field is a ChatCompletionChunk, an Error, or the text [DONE].
+                type: string
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "408": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+        "504": { $ref: "#/components/responses/Error" }
+  /v1/models:
+    get:
+      operationId: listModels
+      summary: List the model aliases this key may use
+      responses:
+        "200":
+          description: Allowed aliases.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [object, data]
+                properties:
+                  object: { const: list }
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, object, created, owned_by]
+                      properties:
+                        id: { type: string }
+                        object: { const: model }
+                        created: { type: integer }
+                        owned_by: { const: tollgate }
+        "401": { $ref: "#/components/responses/Error" }
+components:
+  securitySchemes:
+    apiKey: { type: http, scheme: bearer, bearerFormat: "tgw_<key id>_<secret>" }
+  headers:
+    RequestId:
+      description: Gateway request ID. Also appears in errors and logs.
+      schema: { type: string }
+    PolicyVersion:
+      description: Version of the policy snapshot that governed the request.
+      schema: { type: integer }
+  responses:
+    Error:
+      description: A structured error.
+      headers:
+        X-Request-Id: { $ref: "#/components/headers/RequestId" }
+        Retry-After:
+          description: Seconds to wait, when waiting can help.
+          schema: { type: integer }
+        X-Should-Retry:
+          description: The value `false` tells SDKs not to repeat a request that may have been billed.
+          schema: { const: "false" }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  schemas:
+    ChatCompletionRequest:
+      type: object
+      additionalProperties: false
+      required: [model, messages]
+      properties:
+        model: { type: string, description: A model alias. }
+        messages:
+          type: array
+          minItems: 1
+          items: { $ref: "#/components/schemas/Message" }
+        stream: { type: boolean, default: false }
+        stream_options:
+          type: object
+          additionalProperties: false
+          properties:
+            include_usage: { type: boolean }
+        max_completion_tokens: { type: integer, minimum: 1 }
+        max_tokens: { type: integer, minimum: 1, deprecated: true, description: Older name for max_completion_tokens. Do not send both. }
+        stop:
+          oneOf:
+            - { type: string }
+            - { type: array, items: { type: string } }
+        temperature: { type: number, minimum: 0, maximum: 2 }
+        top_p: { type: number, minimum: 0, maximum: 1 }
+        seed: { type: integer }
+        frequency_penalty: { type: number, minimum: -2, maximum: 2 }
+        presence_penalty: { type: number, minimum: -2, maximum: 2 }
+        tools:
+          type: array
+          items: { $ref: "#/components/schemas/Tool" }
+        tool_choice:
+          oneOf:
+            - { enum: [none, auto, required] }
+            - type: object
+              additionalProperties: false
+              required: [type, function]
+              properties:
+                type: { const: function }
+                function:
+                  type: object
+                  additionalProperties: false
+                  required: [name]
+                  properties:
+                    name: { type: string }
+        parallel_tool_calls: { type: boolean }
+        response_format:
+          type: object
+          additionalProperties: false
+          required: [type]
+          properties:
+            type: { enum: [text, json_object, json_schema] }
+            json_schema: { type: object }
+        reasoning_effort: { type: string }
+        n: { const: 1 }
+        store: { const: false }
+    Message:
+      type: object
+      additionalProperties: false
+      required: [role]
+      properties:
+        role: { enum: [system, developer, user, assistant, tool] }
+        content:
+          oneOf:
+            - { type: string }
+            - { type: "null" }
+            - type: array
+              items:
+                type: object
+                additionalProperties: false
+                required: [type, text]
+                properties:
+                  type: { const: text }
+                  text: { type: string }
+        tool_calls:
+          type: array
+          items: { $ref: "#/components/schemas/ToolCall" }
+        tool_call_id: { type: string }
+    Tool:
+      type: object
+      additionalProperties: false
+      required: [type, function]
+      properties:
+        type: { const: function }
+        function:
+          type: object
+          additionalProperties: false
+          required: [name]
+          properties:
+            name: { type: string }
+            description: { type: string }
+            parameters: { type: object }
+            strict: { type: boolean }
+    ToolCall:
+      type: object
+      required: [id, type, function]
+      properties:
+        id: { type: string }
+        type: { const: function }
+        function:
+          type: object
+          required: [name, arguments]
+          properties:
+            name: { type: string }
+            arguments: { type: string, description: JSON text produced by the model. Validate it before use. }
+    ChatCompletion:
+      type: object
+      required: [id, object, created, model, choices]
+      properties:
+        id: { type: string }
+        object: { const: chat.completion }
+        created: { type: integer }
+        model: { type: string }
+        choices:
+          type: array
+          items:
+            type: object
+            required: [index, message, finish_reason]
+            properties:
+              index: { type: integer }
+              message:
+                type: object
+                properties:
+                  role: { const: assistant }
+                  content: { type: [string, "null"] }
+                  refusal: { type: string }
+                  tool_calls: { type: array, items: { $ref: "#/components/schemas/ToolCall" } }
+              finish_reason: { type: string }
+        usage: { $ref: "#/components/schemas/Usage" }
+    ChatCompletionChunk:
+      type: object
+      required: [id, object, created, model, choices]
+      properties:
+        id: { type: string }
+        object: { const: chat.completion.chunk }
+        created: { type: integer }
+        model: { type: string }
+        choices:
+          type: array
+          items:
+            type: object
+            required: [index, delta, finish_reason]
+            properties:
+              index: { type: integer }
+              delta: { type: object }
+              finish_reason: { type: [string, "null"] }
+        usage: { $ref: "#/components/schemas/Usage" }
+    Usage:
+      type: object
+      required: [prompt_tokens, completion_tokens, total_tokens]
+      properties:
+        prompt_tokens: { type: integer }
+        completion_tokens: { type: integer }
+        total_tokens: { type: integer }
+        prompt_tokens_details: { type: object }
+        completion_tokens_details: { type: object }
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [message, type, code, param, request_id]
+          properties:
+            message: { type: string }
+            type: { type: string }
+            code:
+              enum:
+                - invalid_request
+                - unknown_parameter
+                - unsupported_parameter
+                - no_capable_deployment
+                - invalid_api_key
+                - model_not_allowed
+                - region_not_allowed
+                - not_found
+                - request_timeout
+                - request_too_large
+                - provider_error
+                - provider_outcome_unknown
+                - stream_interrupted
+                - no_healthy_deployment
+                - deadline_exceeded
+            param: { type: [string, "null"] }
+            request_id: { type: string }
