@@ -1,0 +1,49 @@
+# Tollgate AI
+
+An enterprise, multi-tenant AI gateway that gives applications and AI agents one secure, observable, cost-governed interface to multiple LLM providers.
+
+> **Status: Phase 0, repository scaffold.** Nothing is implemented yet. This README describes intent. Features will be listed as available only once they are tested, with evidence in [`docs/evidence`](docs/evidence).
+
+## Intended design
+
+| Component | Stack | Responsibility |
+| --- | --- | --- |
+| [`gateway/`](gateway) | Go | Data plane: request handling, streaming, provider adapters, routing, admission control, failover |
+| [`control-plane/`](control-plane) | C# / .NET | Tenants, API keys, policies, budgets, usage ledger, audit |
+| [`console/`](console) | Angular | Administrative UI |
+| [`contracts/`](contracts) | OpenAPI / JSON Schema | Public API and the policy-snapshot contract between the two planes |
+
+Supporting infrastructure: PostgreSQL (authoritative state) and Redis (distributed admission control). Other infrastructure is added only when a workload justifies it.
+
+The data plane never calls the control plane synchronously per LLM request. It serves traffic from versioned, validated policy snapshots.
+
+## Repository layout
+
+```text
+gateway/          Go data plane
+control-plane/    .NET control plane
+console/          Angular admin console
+contracts/        API and cross-service contracts
+deploy/           Docker Compose and Helm
+observability/    Dashboards, alerts, collector configuration
+tests/            Cross-service contract, load, and end-to-end tests
+docs/             Requirements, architecture, ADRs, runbooks, evidence
+```
+
+Unit and integration tests live next to the code they cover.
+
+## Roadmap
+
+| Phase | Scope | Status |
+| --- | --- | --- |
+| 0 | Repository and environment investigation | In progress |
+| 1 | PRD, architecture, ADRs, threat model, acceptance criteria | Not started |
+| 2 | Minimal Go gateway, fake provider, API contract | Not started |
+| 3 | Real provider adapters and streaming correctness | Not started |
+| 4 | .NET control plane, tenant and API-key management | Not started |
+| 5 | Distributed quotas, budgets, usage ledger | Not started |
+| 6 | Routing, retries, failover, circuit breakers | Not started |
+| 7 | Observability, fault injection, load testing | Not started |
+| 8 | Admin console, prompt registry, evaluation hooks | Not started |
+| 9 | Kubernetes, Helm, CI/CD, documentation, demo | Not started |
+| 10 | Optional: MCP, semantic cache, advanced governance | Not started |

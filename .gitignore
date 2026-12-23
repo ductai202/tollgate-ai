@@ -1,0 +1,43 @@
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+secrets/
+appsettings.*.local.json
+.claude/settings.local.json
+
+# Go
+/gateway/bin/
+*.test
+*.out
+go.work
+go.work.sum
+
+# .NET
+/control-plane/**/bin/
+/control-plane/**/obj/
+TestResults/
+*.user
+
+# Node / Angular
+node_modules/
+/console/dist/
+.angular/
+
+# Coverage
+coverage/
+*.coverprofile
+
+# Editors and OS
+.vs/
+.idea/
+.vscode/*
+!.vscode/extensions.json
+.DS_Store
+Thumbs.db
+
+# Private project brief
+/docs/MASTER_INSTRUCTION.md
