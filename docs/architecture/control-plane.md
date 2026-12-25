@@ -144,6 +144,31 @@ Platform administrators edit one shared draft of the routing, look at the differ
 | The rules become stricter after a draft or version was saved | 400 when it is published or rolled back | Outdated content written directly to the database |
 | A tenant administrator reads routing or other tenants through the new settings | 403, and no rows in the database | Access table, and direct SQL |
 
+## Part 4c in detail
+
+![A poller fetches snapshots, checks them, and swaps them in memory. Requests read from memory only](images/phase-4c-architecture.png)
+
+### Rules
+
+1. **A request takes one snapshot when it starts** and uses it until it ends (INV-13).
+2. **Age counts from the question of the last successful poll.** "Not modified" counts as success. A refused snapshot does not.
+3. **A snapshot is refused as a whole** if it breaks the contract, is older, or reuses a version number.
+4. **A model is switched off alone** if its host is not allowed on this gateway or its credential cannot be read.
+5. **The snapshot endpoint has its own token.** Administrators cannot use it, and the token opens nothing else.
+
+### Failure modes
+
+| Failure | Required behavior | Test |
+| --- | --- | --- |
+| Control plane down | The freshness table (INV-09) | A fake clock, past each limit |
+| Gateway starts first | Alive, not ready, then ready without a restart | Test with a control plane that starts later |
+| Invalid, older, cut-off, or oversized answer | The current policy stays, an error is logged, its age keeps growing (FS-18) | One case for each |
+| Host not allowed, or credential missing | 503 for that model only. The provider is not called | Test, and the end-to-end run |
+| New snapshot during a request | The request and its log keep the old version | The swap happens inside the provider call |
+| Wrong, short, or missing service token | 401 without any policy | Test |
+
+[ADR-0011](../adr/0011-policy-distribution.md) gives the reasons. The [review guide](../guides/phase-4c-review.md) has the workflow.
+
 ## Changes to the approved design
 
 Reading the design again showed these problems. They need approval too.
@@ -155,11 +180,13 @@ Reading the design again showed these problems. They need approval too.
 5. **Allowed models per tenant.** Platform administrators choose which aliases a tenant may use, and tenant administrators choose from those for each key. They are a column of `tenants` and of `api_keys`. Keys get their models in 4b, not in 4a.
 6. **Shared aliases only.** The data model lets two tenants have an alias with the same name, but the gateway refuses duplicate names. Aliases per tenant wait until someone needs them.
 7. **Routing is one document, not five tables** (4b). The tables `providers`, `deployments`, `price_versions`, `model_aliases`, and `alias_targets` are not built. See [ADR-0010](../adr/0010-policy-versions.md).
+8. **One model with a wrong host does not block a snapshot** (4c). The architecture refused the whole snapshot, which could hold back a revocation. See [ADR-0011](../adr/0011-policy-distribution.md).
 
 ## Known limits after Phase 4
 
 - If the identity provider is down when the control plane starts, valid tokens get 401, not 503.
 - A revoked key works for a few more seconds, and up to 15 minutes if a gateway cannot reach the control plane.
-- The control plane does not know a gateway's own list of allowed provider hosts, so a gateway may still refuse a published version. 4c must make that visible.
+- The control plane does not know a gateway's own list of allowed provider hosts, so one of its models may be switched off there. Only that gateway's log and `/policy` show it.
 - The routing document can be at most 1 MiB, which is about 1,000 models.
-- A new provider credential must be on the gateway before a snapshot refers to it. 4c defines what happens if it is not.
+- Until a new provider credential is on a gateway, its models give 503 there.
+- All gateways may share one service token, so the control plane cannot tell them apart.

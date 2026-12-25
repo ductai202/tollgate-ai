@@ -32,7 +32,7 @@ func newUpstreamClient(config Config) *http.Client {
 
 // send posts a request. The second result reports whether the provider may have
 // received it, which decides if a failure is certain or not.
-func (s *Server) send(ctx context.Context, deployment *policy.Deployment, adapter provider.Adapter, call *provider.Call) (*http.Response, bool, error) {
+func (s *Server) send(ctx context.Context, deployment *policy.Deployment, adapter provider.Adapter, call *provider.Call, credential string) (*http.Response, bool, error) {
 	var sent atomic.Bool
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{WroteHeaders: func() { sent.Store(true) }})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, deployment.BaseURL+call.Path, bytes.NewReader(call.Body))
@@ -41,7 +41,7 @@ func (s *Server) send(ctx context.Context, deployment *policy.Deployment, adapte
 	}
 	maps.Copy(req.Header, call.Header)
 	req.Header.Set("Content-Type", "application/json")
-	if credential := s.credentials[deployment.CredentialRef]; deployment.NeedsCredential() {
+	if deployment.NeedsCredential() {
 		adapter.Authorize(req.Header, credential)
 	}
 	resp, err := s.upstream.Do(req)

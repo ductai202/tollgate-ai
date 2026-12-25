@@ -1,0 +1,10 @@
+flowchart LR
+  missing["<b>Missing</b><br/>503, not ready"] -->|"first accepted snapshot"| fresh["<b>Fresh</b><br/>serves"]
+  fresh -->|"30 s without a<br/>successful poll"| stale["<b>Stale</b><br/>serves, logs an error"]
+  stale -->|"15 min without a<br/>successful poll"| expired["<b>Expired</b><br/>503, not ready"]
+  stale -->|"successful poll"| fresh
+  expired -->|"successful poll"| fresh
+  classDef serves fill:#dcfce7,stroke:#15803d,color:#0b2e16
+  classDef stops fill:#fee2e2,stroke:#b91c1c,color:#3b0a0a
+  class fresh,stale serves
+  class missing,expired stops

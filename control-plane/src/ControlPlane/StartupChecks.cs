@@ -1,3 +1,5 @@
+using Tollgate.ControlPlane.Snapshots;
+
 namespace Tollgate.ControlPlane;
 
 /// <summary>Refuses to start with a configuration that would accept tokens it should not.</summary>
@@ -17,6 +19,8 @@ public static class StartupChecks
         {
             return;
         }
+        Require(configuration[GatewayTokens.Setting] is { Length: > 0 } file && File.Exists(file) && GatewayTokens.Usable(File.ReadLines(file)).Any(),
+            "Gateway:TokenFile must name a file with at least one token of 32 characters or more.");
         Require(!bearer.GetSection("SigningKeys").Exists(), "Local signing keys are allowed only in Development.");
         Require(Uri.TryCreate(bearer["Authority"], UriKind.Absolute, out var authority) && authority.Scheme == Uri.UriSchemeHttps,
             "Authentication:Schemes:Bearer:Authority must be an https address.");

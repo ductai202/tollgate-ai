@@ -56,10 +56,9 @@ var (
 
 // Server serves the public API.
 type Server struct {
-	config   Config
-	snapshot *policy.Snapshot
-	// credentials holds provider secrets by reference. It is never logged.
-	credentials map[string]string
+	config      Config
+	policies    *policy.Store
+	credentials Credentials
 	logger      *slog.Logger
 	tracer      trace.Tracer
 	traces      propagation.TextMapPropagator
@@ -70,12 +69,16 @@ type Server struct {
 	endLife     context.CancelFunc
 }
 
-// New returns a server that enforces the given snapshot. credentials maps each
-// deployment's credential_ref to its secret.
-func New(config Config, snapshot *policy.Snapshot, credentials map[string]string, logger *slog.Logger, tracers trace.TracerProvider) *Server {
+// Credentials returns the provider secret for a credential_ref. Its errors must
+// not contain the secret.
+type Credentials func(ref string) (string, error)
+
+// New returns a server that enforces the policy in the store. It asks for a
+// credential on each call, so a secret can be added or replaced at any time.
+func New(config Config, policies *policy.Store, credentials Credentials, logger *slog.Logger, tracers trace.TracerProvider) *Server {
 	s := &Server{
 		config:      config,
-		snapshot:    snapshot,
+		policies:    policies,
 		credentials: credentials,
 		logger:      logger,
 		tracer:      tracers.Tracer("github.com/ductai202/tollgate-ai/gateway"),
@@ -122,14 +125,33 @@ func (s *Server) Shutdown() {
 	s.upstream.CloseIdleConnections()
 }
 
-// OpsHandler serves the probes. It belongs on an internal port.
-func (s *Server) OpsHandler() http.Handler {
+// policyStatus is for operators. It shows what a client must not see.
+type policyStatus struct {
+	Freshness  policy.Freshness  `json:"freshness"`
+	Version    int64             `json:"version,omitzero"`
+	AgeSeconds int64             `json:"age_seconds"`
+	Problem    string            `json:"problem,omitzero"` // why the last update failed
+	Unusable   []policy.Unusable `json:"unusable"`
+}
+
+// OpsHandler serves the probes and the state of the policy. It belongs on an
+// internal port. problem tells why the last policy update failed.
+func (s *Server) OpsHandler(problem func() string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /livez", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, _ *http.Request) {
-		if !s.ready.Load() {
+		if !s.ready.Load() || s.policies.Current() == nil {
 			w.WriteHeader(http.StatusServiceUnavailable)
 		}
+	})
+	mux.HandleFunc("GET /policy", func(w http.ResponseWriter, _ *http.Request) {
+		snapshot, freshness, age := s.policies.Status()
+		status := policyStatus{Freshness: freshness, AgeSeconds: int64(age.Seconds()), Problem: problem(), Unusable: []policy.Unusable{}}
+		if snapshot != nil {
+			status.Version, status.Unusable = snapshot.Version, snapshot.Unusable(s.credentials)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.MarshalWrite(w, status)
 	})
 	return mux
 }
@@ -154,7 +176,7 @@ func (s *Server) models(ex *exchange) {
 	}
 	list := modelList{Object: "list", Data: []model{}}
 	for _, name := range key.Aliases {
-		list.Data = append(list.Data, model{ID: name, Object: "model", Created: s.snapshot.IssuedAt.Unix(), OwnedBy: "tollgate"})
+		list.Data = append(list.Data, model{ID: name, Object: "model", Created: ex.snapshot.IssuedAt.Unix(), OwnedBy: "tollgate"})
 	}
 	body, err := json.Marshal(list)
 	if err != nil {

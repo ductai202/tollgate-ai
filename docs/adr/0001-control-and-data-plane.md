@@ -36,16 +36,13 @@ Build the data plane in Go and the control plane in .NET. The gateway pulls comp
 
 ## Implementation
 
-Built today (Phases 2 and 3):
+Built today:
 
-- `loadSnapshot` in [main.go](../../gateway/cmd/gateway/main.go) reads one snapshot from a file at startup. A change needs a restart.
+- `loadSnapshot` in [main.go](../../gateway/cmd/gateway/main.go) reads one snapshot from a file, for development. Otherwise `Poller` in [poller.go](../../gateway/internal/distribution/poller.go) polls `GET /internal/v1/snapshot` about every 5 s, with jitter and `ETag`.
 - `Parse` in [policy.go](../../gateway/internal/policy/policy.go) validates it and refuses unknown fields.
 - The format is in [snapshot.schema.json](../../contracts/snapshot/snapshot.schema.json). `TestExampleSatisfiesPublishedSchema` in [policy_test.go](../../gateway/internal/policy/policy_test.go) checks the examples against it.
-
-Designed, not built. Planned for Phase 4:
-
-- The .NET control plane compiles snapshots. The gateway polls `GET /internal/v1/snapshot` every 5 s with jitter and `ETag`, and swaps the snapshot atomically.
-- An invalid or older snapshot is refused and raises an alert. Policy is stale after 30 s and refused with `503 policy_expired` after 15 minutes. See [Architecture](../architecture/README.md#policy-snapshots).
+- `Store` in [store.go](../../gateway/internal/policy/store.go) swaps it atomically. Policy is stale after 30 s and refused with `503 policy_expired` after 15 minutes. See [Architecture](../architecture/README.md#policy-snapshots).
+- An invalid or older snapshot is refused. [ADR-0011](0011-policy-distribution.md) describes what happens when only one model cannot work.
 
 ## Consequences
 

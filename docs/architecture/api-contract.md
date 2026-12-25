@@ -78,7 +78,7 @@ A stream may fall back after its headers are sent, so the final deployment and a
 | 503 | `policy_expired`, `admission_unavailable`, `no_healthy_deployment` | Retry later |
 | 504 | `deadline_exceeded` | Decide. The call may have been billed |
 
-OpenAI SDKs retry 408, 409, 429, and 5xx by themselves and honor `x-should-retry` (confirmed in the Python SDK source). The gateway sends `x-should-retry: false` with `budget_exceeded`, `provider_outcome_unknown`, and `deadline_exceeded`, so that an SDK does not silently repeat a call that may already have been billed.
+OpenAI SDKs retry 408, 409, 429, and 5xx by themselves and honor `x-should-retry` (confirmed in the Python SDK source). The gateway sends `x-should-retry: false` with `budget_exceeded`, `provider_outcome_unknown`, and `deadline_exceeded`, so that an SDK does not silently repeat a call that may already have been billed. It also sends it with `no_healthy_deployment` when waiting cannot help: the model is not set up on this gateway, or the provider account is out of funds.
 
 Provider error text is not passed through verbatim, because it can reveal account details.
 
@@ -129,7 +129,7 @@ Sources, read on 2026-12-23: [Claude API errors](https://platform.claude.com/doc
 
 ## Internal contract: policy snapshot
 
-`GET /internal/v1/snapshot`, authenticated with a service credential, returns `200` with an `ETag`, or `304`.
+`GET /internal/v1/snapshot`, with a service token as `Authorization: Bearer`, returns `200` with an `ETag`, or `304`. It gives `401` for a wrong token and `503` without a database. No administrator can use it, and the token opens no other endpoint.
 
 ```json
 {

@@ -17,6 +17,7 @@ GATEWAY = pathlib.Path(__file__).resolve().parents[2] / "gateway"
 CHAT, UPSTREAM = "internal/server/chat.go", "internal/server/upstream.go"
 EXCHANGE, SERVER = "internal/server/exchange.go", "internal/server/server.go"
 OPENAI, ANTHROPIC, MAIN = "internal/provider/openai.go", "internal/provider/anthropic.go", "cmd/gateway/main.go"
+STORE, POLLER = "internal/policy/store.go", "internal/distribution/poller.go"
 POLICY, REQUEST, SSE = "internal/policy/policy.go", "internal/api/request.go", "internal/sse/reader.go"
 
 # name: (what it breaks, file, original, replacement)
@@ -30,7 +31,7 @@ MUTATIONS = {
     "ignore-region": ("INV-02", POLICY, "!slices.Contains(tenant.AllowedRegions, deployment.Region)", "false"),
     "ignore-retention": ("INV-02", POLICY, "!slices.Contains(tenant.AllowedRetention, deployment.Retention)", "false"),
     "ignore-key-aliases": ("INV-03", POLICY, "|| !slices.Contains(key.Aliases, model)", ""),
-    "ignore-host-allowlist": ("T-05", POLICY, "if !slices.Contains(options.AllowedHosts, u.Host) {", "if false {"),
+    "ignore-host-allowlist": ("T-05", POLICY, "case !slices.Contains(options.AllowedHosts, u.Host):", "case false:"),
     "follow-redirects": ("T-05", UPSTREAM, "CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },", ""),
     "ignore-limits": ("fail closed", POLICY, "if len(s.Limits) > 0 {", "if false {"),
     "drop-unknown-fields": ("INV-11", REQUEST, "json.Unmarshal(body, request, json.RejectUnknownMembers(true))", "json.Unmarshal(body, request)"),
@@ -49,10 +50,30 @@ MUTATIONS = {
     "no-drain": ("FS-21", SERVER, "err := s.public.Shutdown(drain)", "s.endLife()\n\terr := s.public.Shutdown(drain)"),
     "leak-provider-text": ("T-10", CHAT, 'ex.fail(outcomeProviderError, refusal(resp, adapter))', 'raw, _ := io.ReadAll(resp.Body)\n\t\tex.fail(outcomeProviderError, errProvider(string(raw), false))'),
     "retry-uncertain": ("ADR-0004", "internal/server/errors.go", 'Code: "provider_outcome_unknown", NoRetry: true', 'Code: "provider_outcome_unknown", NoRetry: false'),
-    "wrong-policy-version": ("INV-13", EXCHANGE, 'slog.Int64("policy_version", ex.server.snapshot.Version)', 'slog.Int64("policy_version", 0)'),
-    "http-for-real-provider": ("T-05", POLICY, 'd.Provider != "fake" || !options.AllowInsecureFake', '!options.AllowInsecureFake'),
+    "wrong-policy-version": ("INV-13", EXCHANGE, 'slog.Int64("policy_version", ex.snapshot.Version)', 'slog.Int64("policy_version", 0)'),
+    "http-for-real-provider": ("T-05", POLICY, '(u.Scheme != "http" || d.Provider != "fake")', 'u.Scheme != "http"'),
     "claim-impossible": ("INV-11", POLICY, "if slices.Contains(cannot, c) {", "if false && slices.Contains(cannot, c) {"),
     "credential-path": ("INV-10", POLICY, "!credentialName.MatchString(d.CredentialRef)", 'd.CredentialRef == ""'),
+    "http-not-allowed-here": ("T-05", POLICY, 'case u.Scheme != "https" && !options.AllowInsecureFake:', "case false:"),
+    "call-blocked-model": ("T-05", CHAT, 'if route.Deployment.Blocked != "" {', "if false {"),
+    "call-without-secret": ("fail closed", CHAT, "s.credentials(route.Deployment.CredentialRef); err != nil {", "s.credentials(route.Deployment.CredentialRef); err != nil && false {"),
+    "never-expires": ("INV-09", STORE, "case age > ServeFor:", "case false:"),
+    "serve-expired": ("INV-09", STORE, "if freshness == Expired {", 'if freshness == "" {'),
+    "never-stale": ("INV-09", STORE, "case age > FreshFor:", "case false:"),
+    "ready-without-policy": ("INV-09", SERVER, "|| s.policies.Current() == nil", ""),
+    "refusal-renews": ("INV-09", POLLER, "next, err := policy.Parse(raw, p.options)\n\tif err != nil {", "next, err := policy.Parse(raw, p.options)\n\tif err != nil {\n\t\tif current != nil {\n\t\t\tp.store.Confirm(current, asked)\n\t\t}"),
+    "accept-older": ("FS-18", POLLER, "if next.Version < current.Version {", "if false {"),
+    "accept-twice-issued": ("INV-13", POLLER, "&& !next.IssuedAt.Equal(current.IssuedAt)", "&& false"),
+    "two-snapshots": ("INV-13", EXCHANGE, "if ex.snapshot != nil {\n\t\tattributes", "if ex.snapshot = ex.server.policies.Current(); ex.snapshot != nil {\n\t\tattributes"),
+    "ignore-poll-status": ("FS-18", POLLER, "case resp.StatusCode != http.StatusOK:", "case false:"),
+    "same-moment-polls": ("load", POLLER, "interval - jitter + rand.N(2*jitter)", "interval + 0*rand.N(jitter)"),
+    "follow-policy-redirect": ("T-05", POLLER, "CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },", ""),
+    "policy-through-proxy": ("T-05", POLLER, "&http.Transport{", "&http.Transport{Proxy: http.ProxyFromEnvironment, "),
+    "poll-forever": ("INV-09", POLLER, "Timeout: pollTimeout,\n", "Timeout: 0,\n"),
+    "age-from-answer": ("INV-09", POLLER, "p.store.Confirm(next, asked)", "p.store.Confirm(next, time.Now())"),
+    "age-from-not-modified": ("INV-09", POLLER, "p.store.Confirm(current, asked)", "p.store.Confirm(current, time.Now())"),
+    "keep-silent-connection": ("INV-09", POLLER, "protocols.SetHTTP1(true)", "protocols.SetHTTP2(true)"),
+    "plain-http-policy": ("T-09", POLLER, '(u.Scheme != "http" || !allowInsecure)', 'u.Scheme != "http"'),
     "start-without-secret": ("fail closed", MAIN, 'if secret == "" || ', "if "),
     "log-credential": ("INV-10", UPSTREAM, "adapter.Authorize(req.Header, credential)", 'adapter.Authorize(req.Header, credential)\n\t\ts.logger.Info("call", "credential", credential)'),
     "ignore-openai-error": ("INV-06", OPENAI, "if chunk.Error != nil && chunk.Error.Kind() != 'n' {", "if false {"),

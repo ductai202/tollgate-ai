@@ -119,6 +119,10 @@ type Deployment struct {
 	ContextTokens int64    `json:"context_tokens"`
 	Capabilities  []string `json:"capabilities"`
 	Price         Price    `json:"price"`
+
+	// Blocked says why this gateway must not call the deployment, or is empty.
+	// It comes from the gateway's own settings, never from the snapshot.
+	Blocked string `json:"-"`
 }
 
 // Price is in micro-USD per million tokens.
@@ -136,6 +140,31 @@ func (d *Deployment) Supports(capability string) bool {
 // NeedsCredential reports whether calls must carry a provider secret.
 func (d *Deployment) NeedsCredential() bool { return d.Provider != "fake" }
 
+// Unusable is a deployment that this gateway cannot call.
+type Unusable struct {
+	ID     string `json:"deployment"`
+	Reason string `json:"reason"`
+}
+
+// Unusable lists the deployments that are blocked, or whose credential cannot be
+// read at this moment.
+func (s *Snapshot) Unusable(credential func(ref string) (string, error)) []Unusable {
+	off := []Unusable{}
+	for i := range s.Deployments {
+		d := &s.Deployments[i]
+		reason := d.Blocked
+		if reason == "" && d.NeedsCredential() {
+			if _, err := credential(d.CredentialRef); err != nil {
+				reason = err.Error()
+			}
+		}
+		if reason != "" {
+			off = append(off, Unusable{d.ID, reason})
+		}
+	}
+	return off
+}
+
 // Route is the outcome of resolving an alias.
 type Route struct {
 	Alias      *Alias
@@ -143,7 +172,8 @@ type Route struct {
 }
 
 // Parse decodes and validates a snapshot. It refuses policy that this version
-// of the gateway cannot enforce, such as limits, rather than ignoring it.
+// of the gateway cannot enforce, such as limits, rather than ignoring it. A
+// deployment that only this gateway may not call is blocked, not refused.
 func Parse(raw []byte, options Options) (*Snapshot, error) {
 	s := &Snapshot{}
 	if err := json.Unmarshal(raw, s, json.RejectUnknownMembers(true)); err != nil {
@@ -236,11 +266,16 @@ func (d *Deployment) validate(options Options) error {
 	if err != nil || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
 		return errors.New("base_url must be only a scheme and host")
 	}
-	if u.Scheme != "https" && (u.Scheme != "http" || d.Provider != "fake" || !options.AllowInsecureFake) {
+	if u.Scheme != "https" && (u.Scheme != "http" || d.Provider != "fake") {
 		return errors.New("base_url must use https")
 	}
-	if !slices.Contains(options.AllowedHosts, u.Host) {
-		return fmt.Errorf("host %q is not on the gateway allowlist", u.Host)
+	// These two depend on this gateway. One model must not hold back the rest of
+	// the policy, which may contain a revocation.
+	switch {
+	case u.Scheme != "https" && !options.AllowInsecureFake:
+		d.Blocked = "base_url must use https on this gateway"
+	case !slices.Contains(options.AllowedHosts, u.Host):
+		d.Blocked = fmt.Sprintf("host %q is not on the gateway allowlist", u.Host)
 	}
 	return nil
 }

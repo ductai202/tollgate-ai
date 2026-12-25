@@ -65,7 +65,6 @@ func TestParseRejectsUnsafeSnapshots(t *testing.T) {
 		"unknown field":           {`"schema_version": 1,`, `"schema_version": 1, "extra": true,`, "extra"},
 		"newer schema":            {`"schema_version": 1`, `"schema_version": 2`, "schema_version"},
 		"missing version":         {`"version": 1,`, ``, "version"},
-		"host not allowlisted":    {`127.0.0.1:9090`, `169.254.169.254`, "allowlist"},
 		"allowlisted user info":   {`http://127.0.0.1:9090`, `http://127.0.0.1:9090@evil.test`, "base_url"},
 		"path in base URL":        {`127.0.0.1:9090`, `127.0.0.1:9090/admin`, "base_url"},
 		"unsupported scheme":      {`http://127`, `file://127`, "base_url"},
@@ -130,10 +129,28 @@ func TestParseChecksRealProviders(t *testing.T) {
 	}
 }
 
-func TestParseRejectsPlainHTTPUnlessAllowed(t *testing.T) {
-	_, err := Parse([]byte(example(t)), Options{AllowedHosts: devOptions.AllowedHosts})
-	if err == nil || !strings.Contains(err.Error(), "https") {
-		t.Errorf("error = %v, want an https error", err)
+// One model that this gateway may not call must not hold back the rest of the policy.
+func TestParseBlocksOnlyTheDeploymentThatThisGatewayMayNotCall(t *testing.T) {
+	tests := map[string]struct {
+		options Options
+		want    string
+	}{
+		"plain http not allowed": {Options{AllowedHosts: devOptions.AllowedHosts}, "https"},
+		"no hosts":               {Options{AllowInsecureFake: true}, "allowlist"},
+		"other host":             {Options{AllowedHosts: []string{"169.254.169.254"}, AllowInsecureFake: true}, "allowlist"},
+		"allowed":                {devOptions, ""},
+	}
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			s, err := Parse([]byte(example(t)), test.options)
+			if err != nil {
+				t.Fatal(err)
+			}
+			blocked := s.Deployments[0].Blocked
+			if (blocked == "") != (test.want == "") || !strings.Contains(blocked, test.want) {
+				t.Errorf("blocked = %q, want one about %q", blocked, test.want)
+			}
+		})
 	}
 }
 

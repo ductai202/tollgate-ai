@@ -37,6 +37,8 @@ sequenceDiagram
 | [`server/exchange.go`](../../gateway/internal/server/exchange.go) | State of one request, log line, error response | Middleware with a custom `HttpContext` |
 | [`api/request.go`](../../gateway/internal/api/request.go) | Parses and validates the body | DTOs, `System.Text.Json`, a validator |
 | [`policy/policy.go`](../../gateway/internal/policy/policy.go) | Keys, tenants, model routing | A domain service over immutable data |
+| [`policy/store.go`](../../gateway/internal/policy/store.go) | Holds the snapshot in force and its age | A singleton with a `volatile` field |
+| [`distribution/poller.go`](../../gateway/internal/distribution/poller.go) | Fetches new snapshots | A `BackgroundService` |
 | [`provider/provider.go`](../../gateway/internal/provider/provider.go) | Translates to and from each provider's format | Strategy behind an interface |
 | [`server/upstream.go`](../../gateway/internal/server/upstream.go) | Calls the provider | A typed `HttpClient` |
 | [`server/chat.go`](../../gateway/internal/server/chat.go) | Streaming and cancellation | A streaming endpoint |
@@ -103,7 +105,7 @@ for i := range items {
 Go has no `try`/`catch` for normal failures. A function returns the error as its last result, and the caller handles it at once:
 
 ```go
-snapshot, err := loadSnapshot(getenv)
+snapshot, err := policy.Parse(raw, options)
 if err != nil {
 	return err
 }
@@ -192,6 +194,7 @@ static Dictionary<string, T> Index<T>(string kind, IList<T> items, Func<T, strin
 | Middleware | `Server.handle` | Every request gets an ID, a trace, and one log line |
 | Context object | `exchange` | Holds the state of one request |
 | Adapter | `provider.Adapter` | Keeps each provider's format out of the server |
+| Background worker | `distribution.Poller` | Policy is updated beside the requests, never during one |
 | Immutable snapshot | `policy.Snapshot` | Safe to read from many requests without locks |
 | Parse once, then trust | `policy.Parse`, `api.ParseRequest` | Bad data stops at the edge |
 | Decorator | `watchedReader` | Adds a timeout to any stream |
@@ -206,7 +209,7 @@ func run(ctx context.Context, getenv func(string) string, output io.Writer) erro
 
 `main` only calls `run` with the real environment. Tests call `run` with a fake `getenv` and an in-memory output. **Passing a function is the simplest form of dependency injection**: in C# you might define `IEnvironment`, while here a `Func<string, string>` is enough.
 
-There is no DI container. `server.New(config, snapshot, credentials, logger, tracers)` is an ordinary call, so a missing dependency is a compile error and not a runtime one.
+There is no DI container. `server.New(config, store, credentials, logger, tracers)` is an ordinary call, so a missing dependency is a compile error and not a runtime one.
 
 ### Middleware
 
@@ -232,9 +235,39 @@ It also remembers whether the headers were sent, in `committed`. After that poin
 
 ### Immutable snapshot, parsed once
 
-`policy.Parse` either returns a snapshot that is fully valid, or an error that stops startup. After that nothing changes it, so all requests read it without locks. The C# equivalent is a singleton built from `ImmutableDictionary`, validated in its factory.
+`policy.Parse` either returns a snapshot that is fully valid, or an error. After that nothing changes it, so all requests read it without locks. The C# equivalent is a singleton built from `ImmutableDictionary`, validated in its factory.
 
-`Parse` also **fails fast**: if the policy contains something this version cannot enforce, such as limits, the gateway refuses to start. Ignoring it would let an administrator believe that a limit is active.
+`Parse` also **fails fast**: if the policy contains something this version cannot enforce, such as limits, the gateway refuses the whole snapshot. Ignoring it would let an administrator believe that a limit is active.
+
+New policy does not change the snapshot. It replaces it:
+
+```go
+type Store struct {
+	current atomic.Pointer[confirmed]
+}
+```
+
+`atomic.Pointer[T]` is a reference that one goroutine can replace while others read it, like `Volatile.Read` and `Volatile.Write` on a field in C#. The snapshot and the time it was confirmed are in one small struct, `confirmed`, so a reader never sees a new snapshot with an old time. With two separate fields, it could.
+
+`handle` calls `s.policies.Current()` once and keeps the result in the `exchange`. A request that started with version 7 ends with version 7, even if version 8 arrives in between. It is the same idea as `IOptionsSnapshot<T>`, which stays the same during one request.
+
+### Background worker
+
+`Poller.Run` is what `ExecuteAsync` of a `BackgroundService` is in C#:
+
+```go
+select {
+case <-ctx.Done():
+	return
+case <-time.After(wait):
+}
+```
+
+This waits like `await Task.Delay(wait, stoppingToken)`. There is no exception when the program stops: the `ctx.Done()` case is chosen and the function returns. `run` in `main.go` starts it with `go poller.Run(polling)`.
+
+The fields under "Used only by the goroutine that runs the poller" have no lock. This is a rule for the reader. `go test -race` in CI reports a race if a test triggers one. `problem` is different: the ops page reads it from another goroutine, so it is an `atomic.Pointer`.
+
+With a snapshot file there is no poller, so the variable is `nil`. `poller.Problem` still works, because **a method can be called on a nil pointer** and `Problem` checks for it first. In C#, the call itself would throw a `NullReferenceException`.
 
 ### Per-stream state object
 
@@ -389,6 +422,7 @@ impatience.Stop()
 | Data | Protection |
 | --- | --- |
 | `Snapshot` | Never changes after `Parse` |
+| `Store` | `atomic.Pointer`, with one writer |
 | `Server.ready` | `atomic.Bool`, like `Volatile` or `Interlocked` |
 | `exchange` | Changed by one goroutine only. `receive` just reads fields that were set before it started |
 | `syncBuffer` in tests | `sync.Mutex` |
@@ -450,6 +484,8 @@ The struct has no name because it is used once, like an anonymous type that you 
 There is no assertion library. Tests use plain `if`.
 
 `start` in [`harness_test.go`](../../gateway/internal/server/harness_test.go) runs the real gateway against a real fake provider over local TCP, like `WebApplicationFactory` with a real port. Nothing is mocked, because broken connections and slow clients are exactly what has to be tested.
+
+`TestFreshnessDuringAnOutage` in [`poller_test.go`](../../gateway/internal/distribution/poller_test.go) checks a limit of 15 minutes in a few milliseconds. `synctest.Test` runs the test in a bubble with its own clock. When every goroutine in it is waiting, the clock jumps to the next timer. .NET has `FakeTimeProvider` for this, but there the code must accept a `TimeProvider` and the test moves the clock. In Go, `time.Now` and `time.Sleep` just work. The price: a real network connection does not count as waiting, so the test gives the client a fake `RoundTripper`, which is Go's `HttpMessageHandler`.
 
 `forEachProvider` in [`conformance_test.go`](../../gateway/internal/server/conformance_test.go) runs one check against the fake, OpenAI, and Anthropic formats, with prepared replies for the last two. In xUnit you might write an abstract test class, with one subclass per provider. Here a `dialect` value holds what differs, so no inheritance is needed.
 

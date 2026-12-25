@@ -36,6 +36,7 @@ type harness struct {
 	url      string
 	addr     string
 	server   *Server
+	policies *policy.Store
 	provider *fakeprovider.Provider
 	logs     *syncBuffer
 	spans    *tracetest.InMemoryExporter
@@ -95,10 +96,10 @@ func start(t *testing.T, opts options) *harness {
 	}
 	host := upstream.Listener.Addr().String()
 	document := strings.Replace(string(raw), "127.0.0.1:9090", host, 1)
-	credentials := map[string]string{}
+	credentials := func(string) (string, error) { return "", errors.New("no credential") }
 	if opts.speaks != "" {
 		document = speaking(t, document, opts.speaks)
-		credentials["provider-key"] = providerKey
+		credentials = func(string) (string, error) { return providerKey, nil }
 	}
 	if opts.snapshot != nil {
 		document = opts.snapshot(document)
@@ -108,13 +109,14 @@ func start(t *testing.T, opts options) *harness {
 		t.Fatal(err)
 	}
 
+	h.policies = policy.Fixed(snapshot)
 	config := DefaultConfig()
 	config.DrainTimeout = 100 * time.Millisecond
 	if opts.config != nil {
 		opts.config(&config)
 	}
 	traces := sdktrace.NewTracerProvider(sdktrace.WithSyncer(h.spans))
-	h.server = New(config, snapshot, credentials, slog.New(slog.NewJSONHandler(h.logs, nil)), traces)
+	h.server = New(config, h.policies, credentials, slog.New(slog.NewJSONHandler(h.logs, nil)), traces)
 	if opts.speaks != "" {
 		h.server.upstream.Transport.(*http.Transport).TLSClientConfig = upstream.Client().Transport.(*http.Transport).TLSClientConfig
 	}

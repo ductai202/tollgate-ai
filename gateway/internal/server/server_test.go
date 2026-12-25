@@ -60,7 +60,7 @@ func TestUnreachableProviderIsNotReportedAsUncertain(t *testing.T) {
 	closed := httptest.NewServer(http.NotFoundHandler())
 	h := start(t, options{provider: http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})})
 	closed.Close()
-	h.server.snapshot.Deployments[0].BaseURL = closed.URL
+	h.policies.Current().Deployments[0].BaseURL = closed.URL
 	resp := h.post(chatBody(false, "hi", ""))
 	if e := readError(t, resp.Body); resp.StatusCode != http.StatusBadGateway || e.Code != "provider_error" {
 		t.Errorf("got %d %+v", resp.StatusCode, e)
@@ -202,7 +202,7 @@ func TestProbes(t *testing.T) {
 	h := start(t, options{})
 	probe := func(path string) int {
 		recorder := httptest.NewRecorder()
-		h.server.OpsHandler().ServeHTTP(recorder, httptest.NewRequestWithContext(context.Background(), http.MethodGet, path, nil))
+		h.server.OpsHandler(func() string { return "" }).ServeHTTP(recorder, httptest.NewRequestWithContext(context.Background(), http.MethodGet, path, nil))
 		return recorder.Code
 	}
 	if live, ready := probe("/livez"), probe("/readyz"); live != 200 || ready != 200 {

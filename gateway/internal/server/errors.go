@@ -12,6 +12,16 @@ func errInvalidKey() *api.Error {
 	return &api.Error{Status: http.StatusUnauthorized, Type: "authentication_error", Code: "invalid_api_key", Message: "The API key is missing or not valid."}
 }
 
+func errPolicyExpired() *api.Error {
+	return &api.Error{Status: http.StatusServiceUnavailable, Type: "api_error", Code: "policy_expired", Message: "The gateway has no current policy, so it cannot accept requests."}
+}
+
+// errSwitchedOff is about one model only. Its cause is in the log, because it
+// tells how the gateway is set up.
+func errSwitchedOff() *api.Error {
+	return &api.Error{Status: http.StatusServiceUnavailable, Type: "provider_error", Code: "no_healthy_deployment", NoRetry: true, Message: "This model is not set up on this gateway."}
+}
+
 func errNotFound() *api.Error {
 	return &api.Error{Status: http.StatusNotFound, Type: "invalid_request_error", Code: "not_found", Message: "This method and path are not supported."}
 }

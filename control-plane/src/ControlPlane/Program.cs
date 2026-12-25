@@ -12,6 +12,7 @@ using Tollgate.ControlPlane.Keys;
 using Tollgate.ControlPlane.Members;
 using Tollgate.ControlPlane.Projects;
 using Tollgate.ControlPlane.Routing;
+using Tollgate.ControlPlane.Snapshots;
 using Tollgate.ControlPlane.Tenants;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -55,6 +56,7 @@ builder.Services.AddAuthorizationBuilder()
 
 builder.Services.AddDbContext<ControlPlaneDb>(db => db.UseNpgsql(builder.Configuration.GetConnectionString("ControlPlane")));
 builder.Services.AddSingleton<PlatformAdministrators>();
+builder.Services.AddSingleton<GatewayTokens>();
 builder.Services.AddScoped<AuditLog>();
 builder.Services.AddScoped<TenantTransaction>();
 builder.Services.AddHttpContextAccessor();
@@ -85,6 +87,7 @@ if (app.Environment.IsDevelopment())
     app.MapOpenApi().AllowAnonymous();
 }
 
+app.MapSnapshot();
 var admin = app.MapGroup("/admin/v1").AddEndpointFilter((context, next) =>
     context.HttpContext.RequestServices.GetRequiredService<TenantTransaction>().InvokeAsync(context, next));
 admin.MapTenants();

@@ -6,9 +6,11 @@ import (
 	"encoding/json/v2"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -39,7 +41,9 @@ func TestRefusesToStartWithUnsafeConfiguration(t *testing.T) {
 		"no provider hosts":      {map[string]string{"TOLLGATE_PROVIDER_HOSTS": ""}, "allowlist"},
 		"http by default":        {map[string]string{"TOLLGATE_ALLOW_INSECURE_FAKE": ""}, "https"},
 		"unclear flag":           {map[string]string{"TOLLGATE_ALLOW_INSECURE_FAKE": "maybe"}, "TOLLGATE_ALLOW_INSECURE_FAKE"},
-		"no snapshot":            {map[string]string{"TOLLGATE_SNAPSHOT_FILE": ""}, "TOLLGATE_SNAPSHOT_FILE"},
+		"no source of policy":    {map[string]string{"TOLLGATE_SNAPSHOT_FILE": ""}, "TOLLGATE_SNAPSHOT_FILE"},
+		"two sources of policy":  {map[string]string{"TOLLGATE_CONTROL_PLANE_URL": "https://control.example.com"}, "TOLLGATE_SNAPSHOT_FILE"},
+		"no service token":       {map[string]string{"TOLLGATE_SNAPSHOT_FILE": "", "TOLLGATE_CONTROL_PLANE_URL": "https://control.example.com"}, "TOKEN_FILE"},
 		"missing snapshot":       {map[string]string{"TOLLGATE_SNAPSHOT_FILE": "nowhere.json"}, "nowhere.json"},
 	}
 	for name, test := range tests {
@@ -54,47 +58,141 @@ func TestRefusesToStartWithUnsafeConfiguration(t *testing.T) {
 	}
 }
 
-func TestLoadCredentials(t *testing.T) {
-	raw, err := os.ReadFile("../../../contracts/snapshot/examples/development.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	document := strings.NewReplacer(`"provider": "fake"`, `"provider": "openai"`, `"http://`, `"https://`, `"credential_ref": "none"`, `"credential_ref": "openai-eu"`).Replace(string(raw))
-	snapshot, err := policy.Parse([]byte(document), policy.Options{AllowedHosts: []string{"127.0.0.1:9090"}})
-	if err != nil {
-		t.Fatal(err)
-	}
+func TestReadSecret(t *testing.T) {
 	tests := map[string]struct {
-		file, content string
-		ok            bool
+		content string
+		ok      bool
 	}{
-		"present":          {"openai-eu", "canary-secret", true},
-		"trailing newline": {"openai-eu", "canary-secret\r\n", true},
-		"missing":          {"other", "canary-secret", false},
-		"empty":            {"openai-eu", " \n", false},
-		"two lines":        {"openai-eu", "canary-secret\ncanary-secret", false},
-		"not printable":    {"openai-eu", "canary-secret\x00", false},
+		"one line":         {"canary-secret", true},
+		"trailing newline": {"canary-secret\r\n", true},
+		"empty":            {" \n", false},
+		"two lines":        {"canary-secret\ncanary-secret", false},
+		"not printable":    {"canary-secret\x00", false},
 	}
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
-			if err := os.WriteFile(filepath.Join(dir, test.file), []byte(test.content), 0o600); err != nil {
+			if err := os.WriteFile(filepath.Join(dir, "openai-eu"), []byte(test.content), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			credentials, err := loadCredentials(dir, snapshot)
-			if (err == nil) != test.ok {
-				t.Fatalf("error = %v, want success %v", err, test.ok)
-			}
-			if test.ok && credentials["openai-eu"] != "canary-secret" {
-				t.Error("the credential was not read exactly")
+			secret, err := credentialsIn(dir)("openai-eu")
+			if (err == nil) != test.ok || (test.ok && secret != "canary-secret") {
+				t.Fatalf("ok = %v, error = %v", secret == "canary-secret", err)
 			}
 			if err != nil && strings.Contains(err.Error(), "canary") {
 				t.Errorf("the error quotes the secret: %v", err)
 			}
 		})
 	}
-	if _, err := loadCredentials("", snapshot); err == nil || !strings.Contains(err.Error(), "TOLLGATE_CREDENTIALS_DIR") {
+	if _, err := credentialsIn(t.TempDir())("missing"); err == nil {
+		t.Error("a missing file was accepted")
+	}
+	if _, err := credentialsIn("")("openai-eu"); err == nil || !strings.Contains(err.Error(), "TOLLGATE_CREDENTIALS_DIR") {
 		t.Errorf("without a directory: %v", err)
+	}
+}
+
+// A file cannot be corrected while the gateway runs, so a missing secret stops it.
+func TestFileModeNeedsEveryCredential(t *testing.T) {
+	raw, err := os.ReadFile("../../../contracts/snapshot/examples/development.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	document := strings.NewReplacer(`"provider": "fake"`, `"provider": "openai"`, `"http://`, `"https://`, `"credential_ref": "none"`, `"credential_ref": "openai-eu"`).Replace(string(raw))
+	dir := t.TempDir()
+	path := filepath.Join(dir, "snapshot.json")
+	if err := os.WriteFile(path, []byte(document), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	options := policy.Options{AllowedHosts: []string{"127.0.0.1:9090"}}
+	if _, err := loadSnapshot(path, options, credentialsIn(dir)); err == nil || !strings.Contains(err.Error(), "openai-eu") {
+		t.Errorf("without the credential: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "openai-eu"), []byte("canary-secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadSnapshot(path, options, credentialsIn(dir)); err != nil {
+		t.Errorf("with the credential: %v", err)
+	}
+}
+
+// The gateway starts without policy, is not ready, and serves as soon as it gets one.
+func TestStartsBeforeTheControlPlane(t *testing.T) {
+	document, err := os.ReadFile("../../../contracts/snapshot/examples/development.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var up atomic.Bool
+	control := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !up.Load() || r.URL.Path != "/internal/v1/snapshot" || r.Header.Get("Authorization") != "Bearer canary-service-token" {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write(document)
+	}))
+	t.Cleanup(control.Close)
+	tokenFile := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(tokenFile, []byte("canary-service-token\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ops := serve(t, map[string]string{
+		"TOLLGATE_SNAPSHOT_FILE": "", "TOLLGATE_CONTROL_PLANE_URL": control.URL,
+		"TOLLGATE_CONTROL_PLANE_TOKEN_FILE": tokenFile, "TOLLGATE_ALLOW_INSECURE_CONTROL_PLANE": "true",
+	})
+	if status := get(t, ops+"/livez"); status != http.StatusOK {
+		t.Errorf("livez = %d", status)
+	}
+	if status := get(t, ops+"/readyz"); status != http.StatusServiceUnavailable {
+		t.Errorf("readyz without policy = %d", status)
+	}
+	up.Store(true)
+	for deadline := time.Now().Add(15 * time.Second); get(t, ops+"/readyz") != http.StatusOK; time.Sleep(100 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the gateway did not become ready")
+		}
+	}
+}
+
+func get(t *testing.T, url string) int {
+	t.Helper()
+	resp, err := http.Get(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	return resp.StatusCode
+}
+
+// serve runs the gateway until the test ends, and returns the address of its internal port.
+func serve(t *testing.T, overrides map[string]string) string {
+	t.Helper()
+	ctx, stop := context.WithCancel(t.Context())
+	logs, output := io.Pipe()
+	finished := make(chan error, 1)
+	go func() { finished <- run(ctx, environment(overrides), output); _ = output.Close() }()
+	t.Cleanup(func() {
+		http.DefaultClient.CloseIdleConnections()
+		stop()
+		if err := <-finished; err != nil {
+			t.Errorf("run = %v", err)
+		}
+	})
+	scanner := bufio.NewScanner(logs)
+	address := make(chan string, 1)
+	go func() {
+		for scanner.Scan() {
+			var line struct{ Msg, Ops string }
+			if json.Unmarshal(scanner.Bytes(), &line, json.MatchCaseInsensitiveNames(true)) == nil && line.Msg == "started" {
+				address <- "http://" + line.Ops
+			}
+		}
+	}()
+	select {
+	case ops := <-address:
+		return ops
+	case <-time.After(10 * time.Second):
+		t.Fatal("no startup log line")
+		return ""
 	}
 }
 

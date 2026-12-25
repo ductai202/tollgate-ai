@@ -1,0 +1,18 @@
+flowchart LR
+  subgraph cp["Control plane (.NET)"]
+    endpoint["SnapshotEndpoint<br/>checks the gateway token"] --> reader["SnapshotReader and<br/>SnapshotCompiler"]
+  end
+  db[("PostgreSQL")] --> reader
+  subgraph gw["Gateway (Go)"]
+    poller["distribution.Poller<br/>one goroutine"] --> parse["policy.Parse<br/>refuse or accept"]
+    parse --> store["policy.Store<br/>one atomic pointer"]
+    store --> handle["server.handle<br/>takes one snapshot per request"]
+    handle --> check["Is this model usable here?<br/>host allowed, credential present"]
+  end
+  poller -->|"poll"| endpoint
+  secrets["Files: service token,<br/>provider credentials"] --> poller
+  secrets --> check
+  check --> provider["Provider"]
+  ops["Ops port<br/>/readyz, /policy"] --> store
+  classDef guard fill:#dbeafe,stroke:#1d4ed8,color:#0b1b3f
+  class endpoint,parse,store,check guard

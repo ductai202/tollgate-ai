@@ -1,0 +1,30 @@
+sequenceDiagram
+  autonumber
+  participant R as Requests
+  participant S as Store, in memory
+  participant P as Poller
+  participant C as Control plane
+  loop every 4 to 6 s
+    P->>C: GET /internal/v1/snapshot, token and If-None-Match
+    alt nothing changed
+      C-->>P: 304
+      P->>S: Confirm the same snapshot
+    else new version
+      C-->>P: 200 with the whole snapshot
+      P->>P: Check rules, version, and references
+      alt valid and newer
+        P->>S: Replace it in one step
+        P->>P: Log each model this gateway cannot call
+      else invalid, older, or issued twice
+        P->>P: Keep the old one, log an error. Its age keeps growing
+      end
+    else no answer or an error status
+      P->>P: Log an error. The age keeps growing
+    end
+  end
+  R->>S: Once per request: the current snapshot
+  alt missing or older than 15 min
+    S-->>R: Nothing. The client gets 503 policy_expired
+  else
+    S-->>R: One snapshot, used until the request ends
+  end

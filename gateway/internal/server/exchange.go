@@ -32,12 +32,14 @@ const (
 // exchange is one request, its response, and the record kept about it. The
 // record never holds content, secrets, or text supplied by the client.
 type exchange struct {
-	server    *Server
-	w         http.ResponseWriter
-	r         *http.Request
-	span      trace.Span
-	requestID string
-	committed bool // response headers have been sent
+	server     *Server
+	w          http.ResponseWriter
+	r          *http.Request
+	span       trace.Span
+	requestID  string
+	snapshot   *policy.Snapshot // the same from start to end, nil if none may be used
+	credential string           // of the provider, for one call. It is never recorded
+	committed  bool             // response headers have been sent
 
 	outcome, errorCode, detail string
 	status, providerStatus     int
@@ -54,10 +56,12 @@ func (s *Server) handle(name string, next func(*exchange)) http.HandlerFunc {
 		ctx, span := s.tracer.Start(ctx, name, trace.WithSpanKind(trace.SpanKindServer))
 		ex := &exchange{
 			server: s, w: w, r: r.WithContext(ctx), span: span,
-			requestID: "req_" + strings.ToLower(rand.Text()), outcome: "panic",
+			requestID: "req_" + strings.ToLower(rand.Text()), snapshot: s.policies.Current(), outcome: "panic",
 		}
 		w.Header().Set("X-Request-Id", ex.requestID)
-		w.Header().Set("X-Tollgate-Policy-Version", strconv.FormatInt(s.snapshot.Version, 10))
+		if ex.snapshot != nil {
+			w.Header().Set("X-Tollgate-Policy-Version", strconv.FormatInt(ex.snapshot.Version, 10))
+		}
 		defer ex.record(name, started)
 		next(ex)
 	}
@@ -68,10 +72,12 @@ func (ex *exchange) record(operation string, started time.Time) {
 		slog.String("request_id", ex.requestID),
 		slog.String("trace_id", ex.span.SpanContext().TraceID().String()),
 		slog.String("operation", operation),
-		slog.Int64("policy_version", ex.server.snapshot.Version),
 		slog.String("outcome", ex.outcome),
 		slog.Int("status", ex.status),
 		slog.Bool("stream", ex.stream),
+	}
+	if ex.snapshot != nil {
+		attributes = append(attributes, slog.Int64("policy_version", ex.snapshot.Version))
 	}
 	if ex.errorCode != "" {
 		attributes = append(attributes, slog.String("error_code", ex.errorCode))
@@ -121,11 +127,14 @@ func spanAttribute(a slog.Attr) attribute.KeyValue {
 }
 
 func (ex *exchange) authenticate() (*policy.Key, *api.Error) {
+	if ex.snapshot == nil {
+		return nil, errPolicyExpired()
+	}
 	scheme, token, _ := strings.Cut(ex.r.Header.Get("Authorization"), " ")
 	if !strings.EqualFold(scheme, "Bearer") {
 		token = ""
 	}
-	key, ok := ex.server.snapshot.Authenticate(token, time.Now())
+	key, ok := ex.snapshot.Authenticate(token, time.Now())
 	if !ok {
 		return nil, errInvalidKey()
 	}

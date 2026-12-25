@@ -22,6 +22,7 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	semconv "go.opentelemetry.io/otel/semconv/v1.37.0"
 
+	"github.com/ductai202/tollgate-ai/gateway/internal/distribution"
 	"github.com/ductai202/tollgate-ai/gateway/internal/policy"
 	"github.com/ductai202/tollgate-ai/gateway/internal/server"
 )
@@ -37,11 +38,8 @@ func main() {
 
 func run(ctx context.Context, getenv func(string) string, output io.Writer) error {
 	logger := slog.New(slog.NewJSONHandler(output, nil))
-	snapshot, err := loadSnapshot(getenv)
-	if err != nil {
-		return err
-	}
-	credentials, err := loadCredentials(getenv("TOLLGATE_CREDENTIALS_DIR"), snapshot)
+	credentials := credentialsIn(getenv("TOLLGATE_CREDENTIALS_DIR"))
+	store, poller, err := policySource(getenv, credentials, logger)
 	if err != nil {
 		return err
 	}
@@ -57,7 +55,7 @@ func run(ctx context.Context, getenv func(string) string, output io.Writer) erro
 		}
 	}()
 
-	gateway := server.New(server.DefaultConfig(), snapshot, credentials, logger, tracers)
+	gateway := server.New(server.DefaultConfig(), store, credentials, logger, tracers)
 	var listen net.ListenConfig
 	public, err := listen.Listen(ctx, "tcp", valueOr(getenv("TOLLGATE_LISTEN"), ":8080"))
 	if err != nil {
@@ -68,11 +66,16 @@ func run(ctx context.Context, getenv func(string) string, output io.Writer) erro
 		_ = public.Close()
 		return err
 	}
-	ops := &http.Server{Handler: gateway.OpsHandler(), ReadHeaderTimeout: 5 * time.Second}
+	if poller != nil {
+		polling, stopPolling := context.WithCancel(context.Background()) // requests that drain do not need it
+		defer stopPolling()
+		go poller.Run(polling)
+	}
+	ops := &http.Server{Handler: gateway.OpsHandler(poller.Problem), ReadHeaderTimeout: 5 * time.Second}
 	failed := make(chan error, 2)
 	go func() { failed <- gateway.Serve(public) }()
 	go func() { failed <- ops.Serve(internal) }()
-	logger.Info("started", "listen", public.Addr().String(), "ops", internal.Addr().String(), "policy_version", snapshot.Version)
+	logger.Info("started", "listen", public.Addr().String(), "ops", internal.Addr().String())
 
 	select {
 	case err = <-failed:
@@ -87,48 +90,90 @@ func run(ctx context.Context, getenv func(string) string, output io.Writer) erro
 	return err
 }
 
-func loadSnapshot(getenv func(string) string) (*policy.Snapshot, error) {
-	path := getenv("TOLLGATE_SNAPSHOT_FILE")
-	if path == "" {
-		return nil, errors.New("TOLLGATE_SNAPSHOT_FILE is required")
-	}
+// policySource gives the gateway its policy: from a control plane, or from one
+// file that never changes. The poller is nil for a file.
+func policySource(getenv func(string) string, credentials server.Credentials, logger *slog.Logger) (*policy.Store, *distribution.Poller, error) {
 	options := policy.Options{AllowedHosts: strings.FieldsFunc(getenv("TOLLGATE_PROVIDER_HOSTS"), func(r rune) bool { return r == ',' || r == ' ' })}
-	if flag := getenv("TOLLGATE_ALLOW_INSECURE_FAKE"); flag != "" {
-		allow, err := strconv.ParseBool(flag)
-		if err != nil {
-			return nil, errors.New("TOLLGATE_ALLOW_INSECURE_FAKE must be true or false")
-		}
-		options.AllowInsecureFake = allow
+	var err error
+	if options.AllowInsecureFake, err = flag(getenv, "TOLLGATE_ALLOW_INSECURE_FAKE"); err != nil {
+		return nil, nil, err
 	}
+	insecure, err := flag(getenv, "TOLLGATE_ALLOW_INSECURE_CONTROL_PLANE")
+	if err != nil {
+		return nil, nil, err
+	}
+	file, address := getenv("TOLLGATE_SNAPSHOT_FILE"), getenv("TOLLGATE_CONTROL_PLANE_URL")
+	if (file == "") == (address == "") {
+		return nil, nil, errors.New("set either TOLLGATE_CONTROL_PLANE_URL or TOLLGATE_SNAPSHOT_FILE")
+	}
+	if file != "" {
+		snapshot, err := loadSnapshot(file, options, credentials)
+		if err != nil {
+			return nil, nil, err
+		}
+		return policy.Fixed(snapshot), nil, nil
+	}
+
+	path := getenv("TOLLGATE_CONTROL_PLANE_TOKEN_FILE")
+	token := func() (string, error) { return readSecret(path) }
+	if _, err := token(); err != nil {
+		return nil, nil, fmt.Errorf("TOLLGATE_CONTROL_PLANE_TOKEN_FILE: %w", err)
+	}
+	store := &policy.Store{}
+	poller, err := distribution.New(address, insecure, token, options, store, credentials, logger)
+	return store, poller, err
+}
+
+// loadSnapshot is stricter than polling. A file is a fixed setup, so a model
+// that cannot work stops startup instead of failing every request later.
+func loadSnapshot(path string, options policy.Options, credentials server.Credentials) (*policy.Snapshot, error) {
 	raw, err := os.ReadFile(path) //nolint:gosec // the operator chooses this path
 	if err != nil {
 		return nil, err
 	}
-	return policy.Parse(raw, options)
+	snapshot, err := policy.Parse(raw, options)
+	if err != nil {
+		return nil, err
+	}
+	if off := snapshot.Unusable(credentials); len(off) > 0 {
+		return nil, fmt.Errorf("deployment %q: %s", off[0].ID, off[0].Reason)
+	}
+	return snapshot, nil
 }
 
-// loadCredentials reads one file per credential_ref. A missing secret stops
-// startup, instead of failing every request later. Errors never quote a secret.
-func loadCredentials(dir string, snapshot *policy.Snapshot) (map[string]string, error) {
-	credentials := map[string]string{}
-	for _, deployment := range snapshot.Deployments {
-		if !deployment.NeedsCredential() {
-			continue
-		}
-		if dir == "" {
-			return nil, fmt.Errorf("deployment %q needs a credential, but TOLLGATE_CREDENTIALS_DIR is not set", deployment.ID)
-		}
-		raw, err := os.ReadFile(filepath.Join(dir, deployment.CredentialRef)) //nolint:gosec // policy allows only plain names
-		if err != nil {
-			return nil, fmt.Errorf("credential for deployment %q: %w", deployment.ID, err)
-		}
-		secret := strings.TrimSpace(string(raw))
-		if secret == "" || strings.ContainsFunc(secret, func(r rune) bool { return r <= ' ' || r > '~' }) {
-			return nil, fmt.Errorf("credential for deployment %q must be one line of printable characters", deployment.ID)
-		}
-		credentials[deployment.CredentialRef] = secret
+func flag(getenv func(string) string, name string) (bool, error) {
+	value := getenv(name)
+	if value == "" {
+		return false, nil
 	}
-	return credentials, nil
+	set, err := strconv.ParseBool(value)
+	if err != nil {
+		return false, fmt.Errorf("%s must be true or false", name)
+	}
+	return set, nil
+}
+
+// credentialsIn reads one file per credential_ref, each time it is needed.
+func credentialsIn(dir string) server.Credentials {
+	return func(ref string) (string, error) {
+		if dir == "" {
+			return "", errors.New("a credential is needed, but TOLLGATE_CREDENTIALS_DIR is not set")
+		}
+		return readSecret(filepath.Join(dir, ref)) // policy allows only plain names
+	}
+}
+
+// readSecret never quotes the content in an error.
+func readSecret(path string) (string, error) {
+	raw, err := os.ReadFile(path) //nolint:gosec // the operator chooses the directory
+	if err != nil {
+		return "", err
+	}
+	secret := strings.TrimSpace(string(raw))
+	if secret == "" || strings.ContainsFunc(secret, func(r rune) bool { return r <= ' ' || r > '~' }) {
+		return "", fmt.Errorf("%s must be one line of printable characters", path)
+	}
+	return secret, nil
 }
 
 // newTracerProvider always creates traces, so logs have trace IDs. It exports

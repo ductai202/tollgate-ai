@@ -13,11 +13,19 @@ namespace Tollgate.ControlPlane.Tests;
 
 public sealed class StartupTests(PostgresServer server)
 {
+    private static string TokenFile(string content)
+    {
+        var file = Path.GetTempFileName();
+        File.WriteAllText(file, content);
+        return file;
+    }
+
     private static readonly Dictionary<string, string?> Production = new()
     {
         ["ConnectionStrings:ControlPlane"] = "Host=db",
         ["Authentication:Schemes:Bearer:Authority"] = "https://idp.example",
         ["Authentication:Schemes:Bearer:ValidAudiences:0"] = "tollgate-admin",
+        ["Gateway:TokenFile"] = TokenFile(new string('t', 32)),
     };
 
     private static void Check(string? key, string? value, bool development = false)
@@ -44,8 +52,14 @@ public sealed class StartupTests(PostgresServer server)
     [InlineData("Authentication:Schemes:Bearer:ValidIssuer", "https://other.example")]
     [InlineData("Authentication:Schemes:Bearer:ValidIssuers:0", "https://other.example")]
     [InlineData("PlatformAdministrators:0:Subject", "someone")]
+    [InlineData("Gateway:TokenFile", null)]
+    [InlineData("Gateway:TokenFile", "does-not-exist")]
     public void An_unsafe_production_configuration_is_refused(string key, string? value) =>
         Assert.Throws<InvalidOperationException>(() => Check(key, value));
+
+    [Fact]
+    public void A_file_without_a_long_token_is_refused_in_production() =>
+        Assert.Throws<InvalidOperationException>(() => Check("Gateway:TokenFile", TokenFile("too-short\n")));
 
     [Fact]
     public void The_application_runs_these_checks()

@@ -29,3 +29,19 @@ jobs:
       - run: dotnet format --no-restore --verify-no-changes --exclude src/ControlPlane/Data/Migrations
       - run: dotnet build --no-restore
       - run: dotnet test --no-build
+
+  # The real gateway, control plane, and database together, with a fake provider.
+  system:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7.1.0
+        with: { python-version: "3.14" }
+      - run: python ../tests/e2e/policy.py
+      - uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: tollgate-control-plane
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
