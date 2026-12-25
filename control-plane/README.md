@@ -1,8 +1,8 @@
 # Control plane
 
-C#/.NET service for administrators. Today it manages tenants, members, projects, API keys, and the audit log. Models, policy versions, and delivery to the gateway come in Phases 4b and 4c, so **a key issued here cannot call a model yet**.
+C#/.NET service for administrators. It manages tenants, members, projects, API keys, the routing to models with its versions, and the audit log. Delivery to the gateway comes in Phase 4c, so **a key issued here cannot call a model yet**.
 
-[Design](../docs/architecture/control-plane.md) · [API contract](../contracts/openapi/admin.v1.json) · [Review guide](../docs/guides/phase-4a-review.md)
+[Design](../docs/architecture/control-plane.md) · [API contract](../contracts/openapi/admin.v1.json) · Review guides: [4a](../docs/guides/phase-4a-review.md), [4b](../docs/guides/phase-4b-review.md)
 
 ## Run it on your machine
 
@@ -37,6 +37,15 @@ You need the .NET SDK 10.0.405 or a later patch, and Docker.
    ```
 
 `dotnet user-jwts` is for development. In any other environment the control plane refuses to start with local signing keys, and needs an `https` OIDC authority.
+
+## Change the routing
+
+1. Read `GET /admin/v1/routing/draft`. The answer has an `ETag`.
+2. Send the whole new document with `PUT /admin/v1/routing/draft` and that value in `If-Match`. Every problem is listed if it is not valid.
+3. Read `GET /admin/v1/routing/draft/changes`. It shows the differences and the version in force.
+4. Send `POST /admin/v1/routing/draft/publish` with `{"current_version": <that version>}` and the draft's `ETag` in `If-Match`. Before the first publish, the version is `null`.
+
+Then allow the aliases for a tenant, and for its keys. `POST /admin/v1/routing/versions/{version}/rollback` puts an old version in force again.
 
 ## Tests
 

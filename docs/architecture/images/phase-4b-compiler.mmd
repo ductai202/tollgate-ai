@@ -1,0 +1,13 @@
+flowchart LR
+  draft["Draft<br/>one shared document"] -->|"publish"| versions["policy_versions<br/>routing only, never changed"]
+  versions -->|"rollback: copy under a new number"| versions
+  keys["Keys, projects, tenants"] -->|"each change raises it"| counter["policy_counter"]
+  versions -->|"raises it"| counter
+  counter --> reader["SnapshotReader<br/>one moment in the database"]
+  versions -->|"the newest"| reader
+  keys -->|"the current state"| reader
+  reader --> compiler["SnapshotCompiler<br/>leaves out what must not work"]
+  compiler --> snapshot["Snapshot<br/>one numbered document"]
+  snapshot -.->|"Phase 4c"| gateway["Gateway"]
+  classDef guard fill:#dbeafe,stroke:#1d4ed8,color:#0b1b3f
+  class counter,compiler guard

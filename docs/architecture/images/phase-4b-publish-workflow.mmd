@@ -1,0 +1,24 @@
+sequenceDiagram
+  autonumber
+  participant A as Platform administrator
+  participant E as Admin API
+  participant D as PostgreSQL
+  A->>E: PUT /routing/draft
+  E->>E: Check the whole document with the gateway's rules
+  alt not valid
+    E-->>A: 400, with every problem
+  end
+  E->>D: Save the draft and its audit event
+  Note over D: The gateway sees no difference
+  A->>E: GET /routing/draft/changes
+  E-->>A: The differences, the draft's ETag, and the version in force
+  A->>E: POST /routing/draft/publish with both
+  E->>D: Raise the policy counter. Other publishers wait here
+  E->>D: Read the version in force
+  alt the draft or the version in force changed
+    E-->>A: 412 or 409. Nothing is published
+  else nothing changed since
+    E->>D: INSERT the routing under the new number
+    E->>D: INSERT the audit event, then COMMIT
+    E-->>A: 201 with the version
+  end

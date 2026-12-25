@@ -31,16 +31,78 @@ public sealed class AccessTests(PostgresServer server)
         [$"POST {P}/keys"] = ("admin", new { name = "another" }),
         [$"POST {K}/rotate"] = ("admin", new { }),
         [$"POST {K}/revoke"] = ("admin", null),
+        [$"PATCH {K}"] = ("admin", new { aliases = Array.Empty<string>() }),
         [$"GET {T}/audit-events"] = ("admin", null),
+        ["GET /audit-events"] = ("platform", null),
+        ["GET /routing/draft"] = ("platform", null),
+        ["PUT /routing/draft"] = ("platform", null),
+        ["GET /routing/draft/changes"] = ("platform", null),
+        ["POST /routing/draft/publish"] = ("platform", null),
+        ["GET /routing/versions"] = ("platform", null),
+        ["GET /routing/versions/{version}"] = ("platform", null),
+        ["GET /routing/versions/{version}/changes"] = ("platform", null),
+        ["POST /routing/versions/{version}/rollback"] = ("platform", null),
     };
 
     public static TheoryData<string> AllOperations => new(Operations.Keys);
     public static TheoryData<string> TenantOperations => new(Operations.Keys.Where(o => o.Contains(T, StringComparison.Ordinal)));
 
-    private static Task<Reply> Call(Client client, string operation, World tenant, World? inner = null)
+    /// <summary>The routing is shared, so a call needs what is in force at that moment.</summary>
+    private async Task<Reply> CallRouting(Client client, string method, string path)
+    {
+        var platform = server.Api.As(ControlPlaneApi.Platform);
+        async Task<Reply> Save() => await platform.SendAsync("PUT", "/routing/draft", RandomRouting(), (await platform.GetAsync("/routing/draft")).ETag);
+        async Task<(Reply Seen, object Body)> Look()
+        {
+            var seen = await platform.GetAsync("/routing/draft/changes");
+            return (seen, new { current_version = seen.Json.GetProperty("current_version") });
+        }
+        async Task<string> Publish()
+        {
+            await Save();
+            var (seen, body) = await Look();
+            return (await platform.SendAsync("POST", "/routing/draft/publish", body, seen.ETag))["version"];
+        }
+        if (path.Contains("{version}", StringComparison.Ordinal))
+        {
+            path = path.Replace("{version}", await Publish(), StringComparison.Ordinal);
+            await Publish(); // a newer one, so there is something to roll back
+        }
+        if (method == "PUT")
+        {
+            return await client.SendAsync(method, path, RandomRouting(), (await platform.GetAsync("/routing/draft")).ETag);
+        }
+        if (method == "POST")
+        {
+            await Save();
+            var (seen, publish) = await Look();
+            return await client.SendAsync(method, path, publish, seen.ETag);
+        }
+        return await client.SendAsync(method, path);
+    }
+
+    private static object RandomRouting() => new
+    {
+        deployments = new[]
+        {
+            new
+            {
+                id = "d_" + Guid.NewGuid().ToString("N"), provider = "openai", region = "eu", base_url = "https://api.openai.com", upstream_model = "m",
+                credential_ref = "openai", retention = "zero", context_tokens = 1000, capabilities = Array.Empty<string>(),
+                price = new { input_micro_usd_per_mtok = 1, output_micro_usd_per_mtok = 1 },
+            },
+        },
+        aliases = Array.Empty<object>(),
+    };
+
+    private async Task<Reply> Call(Client client, string operation, World tenant, World? inner = null)
     {
         inner ??= tenant;
         var (method, pattern) = (operation.Split(' ')[0], operation.Split(' ')[1]);
+        if (pattern.StartsWith("/routing", StringComparison.Ordinal))
+        {
+            return await CallRouting(client, method, pattern);
+        }
         var path = pattern.Replace("{tenant}", tenant.Tenant, StringComparison.Ordinal)
             .Replace("{project}", inner.Project, StringComparison.Ordinal)
             .Replace("{member}", inner.Member, StringComparison.Ordinal)
@@ -48,7 +110,7 @@ public sealed class AccessTests(PostgresServer server)
         var body = operation == "POST /tenants"
             ? new { name = World.Unique("Tenant"), allowed_regions = new[] { "eu" }, allowed_retention = new[] { "zero" } }
             : Operations[operation].Body;
-        return client.SendAsync(method, path, body, method == "PATCH" ? "\"1\"" : null);
+        return await client.SendAsync(method, path, body, method == "PATCH" ? "\"1\"" : null);
     }
 
     [Fact]

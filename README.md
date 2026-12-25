@@ -2,9 +2,9 @@
 
 An enterprise, multi-tenant AI gateway that gives applications and AI agents one secure, observable, cost-governed interface to multiple LLM providers.
 
-> **Status: Phase 4 in progress.** The Go gateway has adapters for OpenAI and Anthropic, tested with prepared responses. It has not been run against either real API yet. The control plane manages tenants, projects, and API keys, but the gateway does not read them yet. There are no limits or budgets, so it is not ready for real use. The rest of this README describes the intended design.
+> **Status: Phase 4 in progress.** The Go gateway has adapters for OpenAI and Anthropic, tested with prepared responses. It has not been run against either real API yet. The control plane manages tenants, API keys, and versioned model routing, but the gateway does not read them yet. There are no limits or budgets, so it is not ready for real use. The rest of this README describes the intended design.
 >
-> What has been tested, and how: [Phase 2](docs/evidence/phase-2.md), [Phase 3](docs/evidence/phase-3.md), and [Phase 4a](docs/evidence/phase-4a.md) evidence.
+> What has been tested, and how: [Phase 2](docs/evidence/phase-2.md), [Phase 3](docs/evidence/phase-3.md), [Phase 4a](docs/evidence/phase-4a.md), and [Phase 4b](docs/evidence/phase-4b.md) evidence.
 
 ## Try it
 
@@ -42,7 +42,7 @@ The data plane never calls the control plane synchronously per LLM request. It s
 - [Roadmap and acceptance tests](docs/ROADMAP.md)
 - [Reading the gateway code as a C# developer](docs/guides/go-for-csharp-developers.md)
 - [Phase 3 review guide, with diagrams](docs/guides/phase-3-review.md)
-- [Phase 4 design](docs/architecture/control-plane.md) and [Phase 4a review guide, with diagrams](docs/guides/phase-4a-review.md)
+- [Phase 4 design](docs/architecture/control-plane.md) with diagrams in the review guides for [4a](docs/guides/phase-4a-review.md) and [4b](docs/guides/phase-4b-review.md)
 
 ## Repository layout
 
@@ -67,7 +67,7 @@ Unit and integration tests live next to the code they cover.
 | 1 | PRD, architecture, ADRs, threat model, acceptance criteria | Done |
 | 2 | Minimal Go gateway, fake provider, API contract | Done |
 | 3 | Real provider adapters and streaming correctness | Merged. Test against the real APIs still open |
-| 4 | .NET control plane, tenant and API-key management | In progress. Part 4a of three in review |
+| 4 | .NET control plane, tenant and API-key management | In progress. Parts 4a and 4b of three are done |
 | 5 | Distributed quotas, budgets, usage ledger | Not started |
 | 6 | Routing, retries, failover, circuit breakers | Not started |
 | 7 | Observability, fault injection, load testing | Not started |

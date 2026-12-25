@@ -131,15 +131,16 @@ public sealed class StartupTests(PostgresServer server)
         var paths = JsonNode.Parse(await http.GetStringAsync("/openapi/v1.json"))!["paths"]!.AsObject();
         foreach (var (path, item) in paths)
         {
-            foreach (var (method, operation) in item!.AsObject().Where(o => o.Key is "get" or "post" or "patch" or "delete"))
+            foreach (var (method, operation) in item!.AsObject().Where(o => o.Key is "get" or "post" or "put" or "patch" or "delete"))
             {
                 var name = $"{method} {path}";
                 var responses = operation!["responses"]!.AsObject();
                 Assert.True(responses.ContainsKey("401") && responses.ContainsKey("503"), name);
                 Assert.True(operation["security"]?.AsArray().Count == 1, name);
                 var ifMatch = operation["parameters"]?.AsArray().Any(p => (string?)p!["name"] == "If-Match" && (bool?)p["required"] == true) ?? false;
-                Assert.True(ifMatch == (method == "patch"), name);
-                Assert.True(method != "patch" || responses["200"]!["headers"]?["ETag"] is not null, name);
+                var edits = method is "put" or "patch";
+                Assert.True(ifMatch == (edits || path.EndsWith("/publish", StringComparison.Ordinal)), name);
+                Assert.True(!edits || responses["200"]!["headers"]?["ETag"] is not null, name);
             }
         }
     }

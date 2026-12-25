@@ -26,6 +26,10 @@ public sealed partial class TenantTransaction(
             var result = await next(context);
             if (result is IStatusCodeHttpResult { StatusCode: < 400 })
             {
+                if (db.PolicyChanged)
+                {
+                    await db.AdvancePolicyAsync(http.RequestAborted);
+                }
                 // Not cancelled when the client leaves: a commit in flight should finish.
                 await transaction.CommitAsync(CancellationToken.None);
             }
@@ -65,7 +69,12 @@ public sealed partial class TenantTransaction(
         var isPlatform = platform.Contains(caller);
         if (http.Request.RouteValues.GetValueOrDefault("tenant") is not string tenant)
         {
-            return isPlatform && rule.Lowest is null ? null : Answers.Forbidden();
+            if (!isPlatform || rule.Lowest is not null)
+            {
+                return Answers.Forbidden();
+            }
+            await db.UsePlatformAsync(http.RequestAborted);
+            return null;
         }
 
         await db.UseTenantAsync(tenant, http.RequestAborted);

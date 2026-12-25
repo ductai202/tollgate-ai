@@ -110,6 +110,8 @@ Drawing the screens raised four points that the [approved architecture](../../ar
 3. **Source of routing decisions.** Request lookup needs the reasons for each routing decision. Today they exist only in traces.
 4. **When policy is published.** The mockups assume that every saved change creates a new version.
 
+All four are decided except the third. Rollback copies routing only, and keys have names. Routing changes go into a draft and are published on request ([ADR-0010](../../adr/0010-policy-versions.md)), so the screens for routing need a draft and a publish step before Phase 8.
+
 ## Files
 
 `source/` holds the editable screens in the format of the Claude design canvas. They need its runtime to work, so use `screens/` for viewing.

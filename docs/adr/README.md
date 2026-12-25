@@ -17,6 +17,7 @@ Every ADR has Advantages, Trade-offs, and Implementation sections. Accepted ADRs
 | [0007](0007-provider-adapters.md) | Provider adapters over plain HTTP | Proposed |
 | [0008](0008-tenant-isolation.md) | Isolate tenants in the application and in PostgreSQL | Accepted |
 | [0009](0009-administrator-access.md) | OIDC sign-in, with roles kept in the control plane | Accepted |
+| [0010](0010-policy-versions.md) | One routing document, explicit publishing, and one version sequence | Accepted |
 
 ## Backlog
 

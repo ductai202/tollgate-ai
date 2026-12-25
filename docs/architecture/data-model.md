@@ -27,29 +27,28 @@ erDiagram
 
 | Table | Key columns | Constraints |
 | --- | --- | --- |
-| `tenants` | `id`, `name`, `status`, `allowed_regions`, `allowed_retention`, `row_version` | `UNIQUE (name)` |
+| `tenants` | `id`, `name`, `status`, `allowed_regions`, `allowed_retention`, `allowed_aliases`, `row_version` | `UNIQUE (name)` |
 | `projects` | `id`, `tenant_id`, `name`, `status`, `row_version` | `UNIQUE (tenant_id, name)`, `UNIQUE (tenant_id, id)` |
-| `api_keys` | `id`, `tenant_id`, `project_id`, `name`, `secret_sha256`, `expires_at`, `revoked_at`, `rotated_at`, `rotated_from` | `FK (tenant_id, project_id)`. `UNIQUE (project_id, name)` for keys that are not revoked or rotated. `UNIQUE (rotated_from)`. Allowed models are added in Phase 4b |
+| `api_keys` | `id`, `tenant_id`, `project_id`, `name`, `secret_sha256`, `expires_at`, `revoked_at`, `rotated_at`, `rotated_from`, `aliases`, `row_version` | `FK (tenant_id, project_id)`. `UNIQUE (project_id, name)` for keys that are not revoked or rotated. `UNIQUE (rotated_from)`. |
 | `memberships` | `id`, `tenant_id`, `issuer`, `subject`, `role`, `row_version` | `UNIQUE (tenant_id, issuer, subject)` |
 
 ### Models and policy (Phase 4)
 
 | Table | Key columns | Constraints |
 | --- | --- | --- |
-| `providers` | `id`, `kind`, `status` | – |
-| `deployments` | `id`, `provider_id`, `region`, `base_url`, `upstream_model`, `credential_ref`, `retention`, `capabilities`, `context_tokens` | `UNIQUE (provider_id, region, upstream_model, credential_ref)` |
-| `price_versions` | `id`, `deployment_id`, `effective_from`, prices per token class | `UNIQUE (deployment_id, effective_from)`. Rows are never updated |
-| `model_aliases` | `id`, `tenant_id` (null means shared), `name`, `strategy`, `retry_uncertain`, `default_max_output_tokens` | `UNIQUE NULLS NOT DISTINCT (tenant_id, name)` |
-| `alias_targets` | `alias_id`, `deployment_id`, `priority` | `PK (alias_id, deployment_id)` |
-| `limits` | `tenant_id`, `scope_type`, `scope_id`, `rpm`, `burst`, `tpm`, `concurrency`, `monthly_budget_micro_usd` | `PK (scope_type, scope_id)` |
-| `policy_versions` | `version`, `content`, `content_sha256`, `published_by`, `published_at`, `rolled_back_from` | `PK (version)`. Rows are never updated |
+| `routing_draft` | `id`, `content`, `updated_at`, `row_version` | One row. `content` holds the deployments, prices, and aliases as one document |
+| `policy_versions` | `version`, `content`, `publisher_issuer`, `publisher_subject`, `published_at`, `rolled_back_from` | `PK (version)`. Rows are never updated. Routing only, never keys |
+| `policy_counter` | `id`, `version`, `changed_at` | One row. Raised by every change that a snapshot can show |
+| `limits` (Phase 5) | `tenant_id`, `scope_type`, `scope_id`, `rpm`, `burst`, `tpm`, `concurrency`, `monthly_budget_micro_usd` | `PK (scope_type, scope_id)` |
+
+Routing was first designed as five tables. [ADR-0010](../adr/0010-policy-versions.md) explains why it is one document.
 
 ### Accounting (Phase 5)
 
 | Table | Key columns | Constraints |
 | --- | --- | --- |
 | `reservations` | `request_id`, `attempt_no`, `tenant_id`, `project_id`, `api_key_id`, `deployment_id`, `reserved_micro_usd`, `state`, `expires_at` | `PK (request_id, attempt_no)` |
-| `usage_entries` | `id`, `request_id`, `attempt_no`, `kind`, `sequence`, `basis`, token counts by class, `cost_micro_usd`, `price_version_id`, `policy_version`, `outcome`, `occurred_at` | `UNIQUE (request_id, attempt_no, kind, sequence)`. Append-only |
+| `usage_entries` | `id`, `request_id`, `attempt_no`, `kind`, `sequence`, `basis`, token counts by class, `cost_micro_usd`, `price_version`, `policy_version`, `outcome`, `occurred_at` | `UNIQUE (request_id, attempt_no, kind, sequence)`. Append-only |
 
 - `kind` is `settlement`, `uncertain_hold`, or `adjustment`.
 - `basis` is `estimated`, `provider_reported`, or `reconciled`.
@@ -59,7 +58,7 @@ erDiagram
 
 | Table | Key columns | Constraints |
 | --- | --- | --- |
-| `audit_events` | `id`, `tenant_id`, `actor_issuer`, `actor_subject`, `action`, `target`, `changes`, `trace_id`, `occurred_at` | The application role has insert and select only |
+| `audit_events` | `id`, `tenant_id`, `actor_issuer`, `actor_subject`, `action`, `target`, `changes`, `trace_id`, `occurred_at` | `tenant_id` is null for routing changes. The application role has insert and select only |
 | `outbox` | `id`, `topic`, `payload`, `created_at`, `sent_at` | Used only to publish revocations to Redis. Moved to Phase 5, see the [Phase 4 design](control-plane.md#changes-to-the-approved-design) |
 
 ### Later (Phase 8)

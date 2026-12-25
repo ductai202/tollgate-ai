@@ -1,21 +1,23 @@
-using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using Tollgate.ControlPlane.Access;
 using Tollgate.ControlPlane.Audit;
 using Tollgate.ControlPlane.Data;
+using Tollgate.ControlPlane.Routing;
 
 namespace Tollgate.ControlPlane.Tenants;
 
-public sealed record TenantView(string Id, string Name, Status Status, string[] AllowedRegions, string[] AllowedRetention, DateTimeOffset CreatedAt)
+public sealed record TenantView(string Id, string Name, Status Status, string[] AllowedRegions, string[] AllowedRetention,
+    string[] AllowedAliases, DateTimeOffset CreatedAt)
 {
-    public static TenantView Of(Tenant t) => new(t.Id, t.Name, t.Status, t.AllowedRegions, t.AllowedRetention, t.CreatedAt);
+    public static TenantView Of(Tenant t) => new(t.Id, t.Name, t.Status, t.AllowedRegions, t.AllowedRetention, t.AllowedAliases, t.CreatedAt);
 }
 
-public sealed record CreateTenant(string Name, string[] AllowedRegions, string[] AllowedRetention);
+public sealed record CreateTenant(string Name, string[] AllowedRegions, string[] AllowedRetention, string[]? AllowedAliases = null);
 
-public sealed record UpdateTenant(string? Name = null, Status? Status = null, string[]? AllowedRegions = null, string[]? AllowedRetention = null);
+public sealed record UpdateTenant(string? Name = null, Status? Status = null, string[]? AllowedRegions = null, string[]? AllowedRetention = null,
+    string[]? AllowedAliases = null);
 
-public static partial class TenantEndpoints
+public static class TenantEndpoints
 {
     public static void MapTenants(this IEndpointRouteBuilder admin)
     {
@@ -32,7 +34,6 @@ public static partial class TenantEndpoints
 
     private static async Task<IResult> ListAsync([AsParameters] PageRequest page, ControlPlaneDb db, CancellationToken cancel)
     {
-        await db.UsePlatformAsync(cancel);
         var rows = db.Tenants.AsNoTracking();
         if (page.Cursor is { } cursor)
         {
@@ -47,18 +48,24 @@ public static partial class TenantEndpoints
         {
             return problem;
         }
+        if (await RefuseAliasesAsync(body.AllowedAliases, [], db, cancel) is { } unknown)
+        {
+            return unknown;
+        }
         var row = new Tenant
         {
             Id = Ids.New("ten"),
             Name = body.Name,
             AllowedRegions = body.AllowedRegions,
             AllowedRetention = body.AllowedRetention,
+            AllowedAliases = body.AllowedAliases ?? [],
             CreatedAt = Clock.Now,
         };
         await db.UseTenantAsync(row.Id, cancel);
         db.Tenants.Add(row);
         audit.Record(row.Id, "tenant.created", row.Id, new Changes().Set("name", row.Name)
-            .Set("allowed_regions", row.AllowedRegions).Set("allowed_retention", row.AllowedRetention));
+            .Set("allowed_regions", row.AllowedRegions).Set("allowed_retention", row.AllowedRetention)
+            .Set("allowed_aliases", row.AllowedAliases));
         await db.SaveChangesAsync(cancel);
         return Answers.CreatedWithVersion(response, row, TenantView.Of(row));
     }
@@ -81,11 +88,17 @@ public static partial class TenantEndpoints
         {
             return refusal;
         }
+        await db.UsePlatformAsync(cancel);
+        if (await RefuseAliasesAsync(body.AllowedAliases, row.AllowedAliases, db, cancel) is { } unknown)
+        {
+            return unknown;
+        }
         var changes = new Changes()
             .Apply("name", body.Name, row.Name, v => row.Name = v)
             .Apply("status", body.Status, row.Status, v => row.Status = v)
             .Apply("allowed_regions", body.AllowedRegions, row.AllowedRegions, v => row.AllowedRegions = v)
-            .Apply("allowed_retention", body.AllowedRetention, row.AllowedRetention, v => row.AllowedRetention = v);
+            .Apply("allowed_retention", body.AllowedRetention, row.AllowedRetention, v => row.AllowedRetention = v)
+            .Apply("allowed_aliases", body.AllowedAliases, row.AllowedAliases, v => row.AllowedAliases = v);
         if (changes.Any)
         {
             audit.Record(tenant, "tenant.updated", tenant, changes);
@@ -94,11 +107,19 @@ public static partial class TenantEndpoints
         return Answers.WithVersion(http.Response, row, TenantView.Of(row));
     }
 
+    /// <summary>A new alias must be in force. One that disappeared later may stay, so other fields can still be edited.</summary>
+    private static async Task<IResult?> RefuseAliasesAsync(string[]? wanted, string[] current, ControlPlaneDb db, CancellationToken cancel)
+    {
+        if (wanted is null)
+        {
+            return null;
+        }
+        var known = (await PolicyVersions.CurrentRoutingAsync(db, cancel)).Aliases.Select(a => a.Name).Concat(current).ToHashSet();
+        return new Input().OneOf("allowed_aliases", wanted, known.Contains, "Use different aliases of the routing version in force.").Problem;
+    }
+
     private static Input Validate(string? name, string[]? regions, string[]? retention) => new Input()
         .Text("name", name)
-        .OneOf("allowed_regions", regions, Region().IsMatch, "Use different regions, such as eu or us-east.")
-        .OneOf("allowed_retention", retention, r => r is "zero" or "30d", "Use zero, 30d, or both.");
-
-    [GeneratedRegex(@"\A[a-z0-9][a-z0-9-]{0,31}\z")]
-    private static partial Regex Region();
+        .OneOf("allowed_regions", regions, RoutingRules.IsRegion, "Use different regions, such as eu or us-east.")
+        .OneOf("allowed_retention", retention, RoutingRules.IsRetention, "Use zero, 30d, or both.");
 }

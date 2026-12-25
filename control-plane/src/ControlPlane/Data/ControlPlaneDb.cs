@@ -16,6 +16,12 @@ public sealed class ControlPlaneDb(DbContextOptions<ControlPlaneDb> options) : D
     public DbSet<Project> Projects => Set<Project>();
     public DbSet<ApiKey> ApiKeys => Set<ApiKey>();
     public DbSet<AuditEvent> AuditEvents => Set<AuditEvent>();
+    public DbSet<RoutingDraft> RoutingDrafts => Set<RoutingDraft>();
+    public DbSet<PolicyVersion> PolicyVersions => Set<PolicyVersion>();
+    public DbSet<PolicyCounter> PolicyCounters => Set<PolicyCounter>();
+
+    /// <summary>True after a save that changed something a snapshot is made from.</summary>
+    public bool PolicyChanged { get; private set; }
 
     /// <summary>Limits the current transaction to one tenant. The setting ends with it.</summary>
     public async Task UseTenantAsync(string id, CancellationToken cancel)
@@ -25,11 +31,32 @@ public sealed class ControlPlaneDb(DbContextOptions<ControlPlaneDb> options) : D
         tenantId = id;
     }
 
-    /// <summary>Lets the current transaction read the list of tenants, and nothing else.</summary>
+    /// <summary>Lets the current transaction read the list of tenants, and work with the routing and its events.</summary>
     public async Task UsePlatformAsync(CancellationToken cancel)
     {
         RequireTransaction();
         await Database.ExecuteSqlAsync($"SELECT set_config('app.platform', 'on', true)", cancel);
+    }
+
+    /// <summary>Lets the current transaction read what a snapshot is made from, of all tenants.</summary>
+    public async Task UseCompilerAsync(CancellationToken cancel)
+    {
+        RequireTransaction();
+        await Database.ExecuteSqlAsync($"SELECT set_config('app.compiler', 'on', true)", cancel);
+    }
+
+    /// <summary>
+    /// Takes the next policy version. Other policy changes wait until this transaction ends,
+    /// so versions become visible in order. Call it as late as possible.
+    /// </summary>
+    public async Task<long> AdvancePolicyAsync(CancellationToken cancel)
+    {
+        RequireTransaction();
+        // The clock is read before the wait for the row, so it can be behind the version before this one.
+        var versions = await Database.SqlQuery<long>(
+            $"UPDATE policy_counter SET version = version + 1, changed_at = GREATEST(changed_at, {Clock.Now}) RETURNING version").ToListAsync(cancel);
+        PolicyChanged = false;
+        return versions.Single();
     }
 
     private void RequireTransaction()
@@ -56,6 +83,7 @@ public sealed class ControlPlaneDb(DbContextOptions<ControlPlaneDb> options) : D
                 versioned.RowVersion++;
             }
         }
+        PolicyChanged |= changed.Any(e => e.Entity is IPolicyInput);
         return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
     }
 
@@ -108,6 +136,25 @@ public sealed class ControlPlaneDb(DbContextOptions<ControlPlaneDb> options) : D
             e.HasIndex(x => new { x.TenantId, x.Id });
             e.HasOne<Tenant>().WithMany().HasForeignKey(x => x.TenantId).OnDelete(DeleteBehavior.Restrict);
             e.HasQueryFilter(x => x.TenantId == tenantId);
+        });
+
+        modelBuilder.Entity<RoutingDraft>(e =>
+        {
+            e.ToTable("routing_draft", t => t.HasCheckConstraint("ck_routing_draft_one_row", $"id = '{RoutingDraft.OnlyId}'"));
+            e.Property(x => x.Content).HasColumnType("jsonb");
+        });
+        modelBuilder.Entity<PolicyVersion>(e =>
+        {
+            e.ToTable("policy_versions");
+            e.HasKey(x => x.Version);
+            e.Property(x => x.Version).ValueGeneratedNever();
+            e.Property(x => x.Content).HasColumnType("jsonb");
+            e.HasOne<PolicyVersion>().WithMany().HasForeignKey(x => x.RolledBackFrom).OnDelete(DeleteBehavior.Restrict);
+        });
+        modelBuilder.Entity<PolicyCounter>(e =>
+        {
+            e.ToTable("policy_counter", t => t.HasCheckConstraint("ck_policy_counter_one_row", $"id = {PolicyCounter.OnlyId}"));
+            e.Property(x => x.Id).ValueGeneratedNever();
         });
 
         foreach (var entity in modelBuilder.Model.GetEntityTypes())

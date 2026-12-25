@@ -104,6 +104,46 @@ Errors use the standard ProblemDetails format. Lists are paged with a cursor. No
 
 **Migrations** run as a separate command with an owner role. The application uses a role that owns nothing and cannot bypass row-level security.
 
+## Part 4b in detail
+
+Platform administrators edit one shared draft of the routing, look at the difference, and publish it. Tenants and keys take effect without publishing. [ADR-0010](../adr/0010-policy-versions.md) has the reasons.
+
+### Endpoints
+
+| Endpoint | Platform admin | Tenant admin | Tenant viewer |
+| --- | --- | --- | --- |
+| `GET`, `PUT /routing/draft` | Yes | No | No |
+| `GET /routing/draft/changes`: what publishing would change | Yes | No | No |
+| `POST /routing/draft/publish` | Yes | No | No |
+| `GET /routing/versions`, `…/{version}` | Yes | No | No |
+| `GET /routing/versions/{version}/changes`: what a rollback would change | Yes | No | No |
+| `POST /routing/versions/{version}/rollback` | Yes | No | No |
+| `GET /audit-events`: events that belong to no tenant | Yes | No | No |
+| `PATCH /tenants/{t}`: now also the allowed aliases | Yes | No | No |
+| `PATCH …/keys/{k}`: the aliases a key may use | Yes | Yes | No |
+
+### Rules
+
+1. **Only valid drafts are saved.** The rules are those of the gateway, so every published version is one that the gateway understands. Its own list of allowed hosts is the exception.
+2. **Publishing needs two versions:** the draft in `If-Match`, and the routing version in force as `current_version`. If either changed since the administrator looked, nothing is published.
+3. **Every change that can alter a snapshot raises the version** in the same transaction (INV-13).
+4. **A rollback copies routing, never keys or tenants** (INV-03).
+5. **A key gets the aliases that it, its tenant, and the current routing all allow.** Taking an alias away from a tenant works at once. Giving it back restores it, like disabling and enabling.
+6. **The compiler leaves out** disabled tenants, keys of disabled projects, and revoked or expired keys.
+7. **A new key without aliases can call no model.** A rotated key passes its aliases to its successor.
+
+### Failure modes
+
+| Failure | Required behavior | Test |
+| --- | --- | --- |
+| .NET publishes what Go refuses | Impossible, except for the host list | A shared compiled example that Go parses, shared invalid cases, and a shared table of capabilities |
+| Rollback to a version older than a revocation | The key stays revoked | Test |
+| Two administrators publish at the same time | One succeeds, the other gets 409 | Concurrent requests |
+| A key is revoked while a snapshot is read | The snapshot has the state of its own version number | A change between the reads |
+| A change does not raise the version | Impossible | Every kind of change: if the content differs, the version is higher |
+| The rules become stricter after a draft or version was saved | 400 when it is published or rolled back | Outdated content written directly to the database |
+| A tenant administrator reads routing or other tenants through the new settings | 403, and no rows in the database | Access table, and direct SQL |
+
 ## Changes to the approved design
 
 Reading the design again showed these problems. They need approval too.
@@ -112,12 +152,14 @@ Reading the design again showed these problems. They need approval too.
 2. **A rollback must not bring back revoked keys or old data rules.** The architecture says that rollback publishes the old content, which includes both. *Instead, in 4b:* only routing is rolled back. Tenants and keys always come from their current state.
 3. **The first administrator.** Nothing says who that is. *Instead:* platform administrators are listed in the control plane's configuration, by issuer and subject. The cost is that a change needs a restart and has no audit event.
 4. **The outbox moves to Phase 5.** Nothing could read it before Redis exists. Until then a revocation takes effect through snapshots.
-5. **Allowed models per tenant.** Platform administrators choose which aliases a tenant may use, and tenant administrators choose from those for each key. This adds a table in 4b. Keys get their models then, not in 4a.
+5. **Allowed models per tenant.** Platform administrators choose which aliases a tenant may use, and tenant administrators choose from those for each key. They are a column of `tenants` and of `api_keys`. Keys get their models in 4b, not in 4a.
 6. **Shared aliases only.** The data model lets two tenants have an alias with the same name, but the gateway refuses duplicate names. Aliases per tenant wait until someone needs them.
+7. **Routing is one document, not five tables** (4b). The tables `providers`, `deployments`, `price_versions`, `model_aliases`, and `alias_targets` are not built. See [ADR-0010](../adr/0010-policy-versions.md).
 
 ## Known limits after Phase 4
 
 - If the identity provider is down when the control plane starts, valid tokens get 401, not 503.
 - A revoked key works for a few more seconds, and up to 15 minutes if a gateway cannot reach the control plane.
 - The control plane does not know a gateway's own list of allowed provider hosts, so a gateway may still refuse a published version. 4c must make that visible.
+- The routing document can be at most 1 MiB, which is about 1,000 models.
 - A new provider credential must be on the gateway before a snapshot refers to it. 4c defines what happens if it is not.

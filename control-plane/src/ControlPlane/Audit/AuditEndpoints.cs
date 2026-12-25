@@ -10,12 +10,18 @@ public sealed record AuditEventView(string Id, string ActorIssuer, string ActorS
 
 public static class AuditEndpoints
 {
-    public static void MapAudit(this IEndpointRouteBuilder admin) =>
+    public static void MapAudit(this IEndpointRouteBuilder admin)
+    {
+        admin.MapGet("/audit-events", (HttpContext http, [AsParameters] PageRequest page, ControlPlaneDb db) =>
+                ListAsync(null, page, db, http.RequestAborted)).RequirePlatform()
+            .Produces<Page<AuditEventView>>().ProducesValidationProblem()
+            .WithSummary("List audit events that belong to no tenant, newest first");
         admin.MapGet("/tenants/{tenant}/audit-events", ListAsync).RequireRole(TenantRole.TenantAdmin)
             .Produces<Page<AuditEventView>>().ProducesValidationProblem().Refuses(404)
             .WithSummary("List audit events, newest first");
+    }
 
-    private static Task<IResult> ListAsync(string tenant, [AsParameters] PageRequest page, ControlPlaneDb db, CancellationToken cancel)
+    private static Task<IResult> ListAsync(string? tenant, [AsParameters] PageRequest page, ControlPlaneDb db, CancellationToken cancel)
     {
         var rows = db.AuditEvents.AsNoTracking().Where(e => e.TenantId == tenant);
         if (page.Cursor is { } cursor)

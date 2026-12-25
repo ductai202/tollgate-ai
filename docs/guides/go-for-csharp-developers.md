@@ -458,6 +458,12 @@ There is no assertion library. Tests use plain `if`.
 - The path is relative (`../../../contracts/…`), because `go test` always runs in the folder of the package. A .NET test runs in `bin`.
 - `map[string]any` is like `Dictionary<string, object>`. In `policy["keys"].([]any)`, the `.([]any)` is a type assertion, like the cast `(List<object>)policy["keys"]`. A wrong type panics, which is fine in a test.
 
+The same file has three more shared tests. `TestAcceptsWhatTheControlPlaneCompiles` reads a snapshot that the C# compiler wrote. `TestRefusesTheSharedInvalidRouting` and `TestSharedCapabilities` read files that `RoutingTests` in C# reads too. Three details in them:
+
+- `type object = map[string]any` with `=` gives a type a second name, like `using Object = Dictionary<string, object>` in C#. Without `=` it would be a new type.
+- `slices.DeleteFunc` changes the slice it gets, unlike LINQ's `Where`. That is why the test clones the list first.
+- `reflect.DeepEqual` compares maps and slices by content. `==` does not compile for them.
+
 ## 7. Learn by trying
 
 Run these from `gateway/`. Predict the result first.

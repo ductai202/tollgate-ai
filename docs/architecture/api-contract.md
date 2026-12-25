@@ -177,6 +177,6 @@ Values are illustrative. The snapshot contains key hashes and policy, but never 
 
 ## Admin API
 
-Versioned under `/admin/v1`, described in [`admin.v1.json`](../../contracts/openapi/admin.v1.json). Today it covers tenants, members, projects, keys, and audit events. Deployments, aliases, and policy versions follow in Phase 4b, then limits and usage in Phase 5.
+Versioned under `/admin/v1`, described in [`admin.v1.json`](../../contracts/openapi/admin.v1.json). Today it covers tenants, members, projects, keys, routing, policy versions, and audit events. Limits and usage follow in Phase 5.
 
 Updates require `If-Match` to prevent lost changes. A repeated create gives 409, because names are unique. The [Phase 4 design](control-plane.md) has the rules.
