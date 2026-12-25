@@ -2,9 +2,10 @@ package server
 
 import (
 	"context"
-	"encoding/json/v2"
 	"errors"
 	"io"
+	"math"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -13,6 +14,8 @@ import (
 	"time"
 
 	"github.com/ductai202/tollgate-ai/gateway/internal/admission"
+	"github.com/ductai202/tollgate-ai/gateway/internal/api"
+	"github.com/ductai202/tollgate-ai/gateway/internal/policy"
 	"github.com/ductai202/tollgate-ai/gateway/internal/redistest"
 )
 
@@ -28,8 +31,8 @@ type scriptedGate struct {
 }
 
 type settled struct {
-	id   string
-	used int64
+	name   string
+	result *admission.Result
 }
 
 func (g *scriptedGate) Admit(ctx context.Context, request admission.Request) (admission.Decision, error) {
@@ -42,7 +45,7 @@ func (g *scriptedGate) Admit(ctx context.Context, request admission.Request) (ad
 	return g.admit(ctx)
 }
 
-func (g *scriptedGate) Close(ctx context.Context, request admission.Request, used int64) error {
+func (g *scriptedGate) Close(ctx context.Context, request admission.Request, result *admission.Result) error {
 	g.mu.Lock()
 	g.attempts++
 	attempt := g.attempts
@@ -54,7 +57,7 @@ func (g *scriptedGate) Close(ctx context.Context, request admission.Request, use
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.closed = append(g.closed, settled{request.ID, used})
+	g.closed = append(g.closed, settled{request.Attempt.Name(), result})
 	return nil
 }
 
@@ -80,6 +83,7 @@ func TestARefusedAdmissionNeverReachesTheProvider(t *testing.T) {
 		"rate":              {admission.Decision{Refused: admission.Rate, RetryAfter: 1001 * time.Millisecond}, nil, 429, "rate_limited", "2", "", 0},
 		"tokens":            {admission.Decision{Refused: admission.Tokens, RetryAfter: time.Millisecond}, nil, 429, "token_rate_limited", "1", "", 0},
 		"larger than limit": {admission.Decision{Refused: admission.Tokens}, nil, 429, "token_rate_limited", "", "false", 0},
+		"budget":            {admission.Decision{Refused: admission.Budget}, nil, 429, "budget_exceeded", "", "false", 0},
 		"unknown reason":    {admission.Decision{Refused: "new"}, nil, 503, "admission_unavailable", "1", "", 0},
 		"no connection":     {admission.Decision{}, admission.ErrNotAsked, 503, "admission_unavailable", "1", "", 0},
 		"no answer":         {admission.Decision{}, outage, 503, "admission_unavailable", "1", "", 1},
@@ -100,7 +104,7 @@ func TestARefusedAdmissionNeverReachesTheProvider(t *testing.T) {
 			}
 			h.server.unsettled.Wait()
 			closed := gate.settled()
-			if len(closed) != test.closes || (test.closes == 1 && (closed[0].used != 0 || closed[0].id != gate.admitted[0].ID)) {
+			if len(closed) != test.closes || (test.closes == 1 && (closed[0].result != nil || closed[0].name != gate.admitted[0].Attempt.Name())) {
 				t.Errorf("closed = %v", closed)
 			}
 		})
@@ -145,67 +149,202 @@ func TestRefusedRequestsAskNothing(t *testing.T) {
 	}
 }
 
-func TestSettlesWithWhatWasReallyUsed(t *testing.T) {
-	const reported = -2 // the total in the provider's answer
+func priced(snapshot string) string {
+	return strings.Replace(snapshot, `"price": { "version": 1, "input_micro_usd_per_mtok": 0, "output_micro_usd_per_mtok": 0 }`,
+		`"price": { "version": 4, "input_micro_usd_per_mtok": 3000000, "output_micro_usd_per_mtok": 15000000 }`, 1)
+}
+
+func TestTokenCountsStayInTheContract(t *testing.T) {
+	attempt := admission.Attempt{InputTokens: 1, OutputTokens: 2}
+	ex := &exchange{reserved: &admission.Request{Attempt: attempt}, outcome: outcomeCompleted, route: policy.Route{Deployment: &policy.Deployment{}}}
+	for reported, want := range map[int64][2]int64{math.MaxInt64: {admission.MostTokens, admission.MostTokens}, -5: {1, 2}, 7: {7, 7}} {
+		ex.usage = &api.Usage{PromptTokens: &reported, CompletionTokens: &reported}
+		if got := ex.result(); got.InputTokens != want[0] || got.OutputTokens != want[1] {
+			t.Errorf("%d = %+v", reported, got)
+		}
+	}
+}
+
+func TestAClientCannotReserveMoreThanTheModelCanProduce(t *testing.T) {
+	gate := &scriptedGate{}
+	h := start(t, options{gate: gate, snapshot: priced})
+	for _, field := range []string{"max_completion_tokens", "max_tokens"} {
+		resp := h.post(chatBody(true, "hi", `"`+field+`":128001,`))
+		if got := readError(t, resp.Body); resp.StatusCode != http.StatusBadRequest || got.Param == nil || *got.Param != field || !strings.Contains(got.Message, "128000") {
+			t.Errorf("%s: %d %+v", field, resp.StatusCode, got)
+		}
+	}
+	if len(gate.admitted) != 0 || h.provider.Stats().Started != 0 {
+		t.Error("a request went on")
+	}
+	if resp := h.post(chatBody(false, "hi", `"max_tokens":128000,`)); resp.StatusCode != http.StatusOK {
+		t.Errorf("at the limit = %d", resp.StatusCode)
+	}
+}
+
+// Go picks at random if the end of the request and the news about it are ready
+// at the same time, so one run would prove nothing.
+func TestARequestThatWasNeverSentCostsNothing(t *testing.T) {
+	var config net.ListenConfig
+	silent, err := config.Listen(t.Context(), "tcp", "127.0.0.1:0") // takes connections, but never answers the TLS handshake
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = silent.Close() }()
+	gate := &scriptedGate{}
+	h := start(t, options{gate: gate, snapshot: priced})
+	h.policies.Current().Deployments[0].BaseURL = "https://" + silent.Addr().String()
+	const runs = 40
+	var clients sync.WaitGroup
+	for i := range runs {
+		clients.Go(func() {
+			ctx, leave := context.WithTimeout(t.Context(), 200*time.Millisecond)
+			defer leave()
+			if resp, err := h.client.Do(h.request(ctx, chatBody(i%4 != 0, "hi", ""))); err == nil {
+				_ = resp.Body.Close()
+			}
+		})
+	}
+	clients.Wait()
+	eventually(t, "settlements", func() bool { return len(gate.settled()) == runs })
+	for _, s := range gate.settled() {
+		if s.result != nil {
+			t.Errorf("charged %+v", s.result)
+		}
+	}
+}
+
+// Covers INV-08: only complete numbers from the end of an answer are believed.
+func TestIncompleteUsageIsNotBelieved(t *testing.T) {
+	answer := func(usage string) string {
+		return `{"id":"x","object":"chat.completion","created":1,"model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":` + usage + `}`
+	}
+	chunk := func(finish, usage string) string {
+		return `data: {"id":"x","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":` + finish + `}],"usage":` + usage + "}\n\n"
+	}
+	const counts = `{"prompt_tokens":10,"completion_tokens":4,"total_tokens":14}`
+	const early = `{"prompt_tokens":10,"completion_tokens":1,"total_tokens":11}`
 	for name, test := range map[string]struct {
-		script string
-		stream bool
-		want   int64
+		body   string
+		status int
+		kind   string
+		output int64 // 0 for the estimate
+		free   bool
 	}{
-		"answer":                {`{"text":"ok"}`, false, reported},
-		"stream":                {`{"text":"ok"}`, true, reported},
-		"answer without usage":  {`{"text":"ok","omit_usage":true}`, false, keepEstimate},
-		"stream without usage":  {`{"text":"ok","omit_usage":true}`, true, keepEstimate},
-		"cut stream":            {`{"text":"ok","disconnect_after":1}`, true, keepEstimate},
-		"cut answer":            {`{"text":"ok","disconnect_after":1}`, false, keepEstimate},
-		"refused":               {`{"status":400}`, false, 0},
-		"refused stream":        {`{"status":429}`, true, 0},
-		"overloaded":            {`{"status":503}`, false, 0},
-		"overloaded, Anthropic": {`{"status":529}`, true, 0},
-		"failed":                {`{"status":500}`, false, keepEstimate},
-		"failed stream":         {`{"status":502}`, true, keepEstimate},
-		"proxy timed out":       {`{"status":504}`, false, keepEstimate},
+		"empty":                       {body: answer(`{}`), kind: admission.Settlement},
+		"without output":              {body: answer(`{"prompt_tokens":10}`), kind: admission.Settlement},
+		"complete":                    {body: answer(counts), kind: admission.Settlement, output: 4},
+		"stream cut while it counts":  {body: chunk("null", early), kind: admission.UncertainHold},
+		"stream that counts":          {body: chunk("null", early) + chunk(`"stop"`, counts) + "data: [DONE]\n\n", kind: admission.Settlement, output: 4},
+		"stream cut after the counts": {body: chunk("null", early) + chunk(`"stop"`, counts), kind: admission.Settlement, output: 4},
+		"timed out":                   {status: http.StatusRequestTimeout, kind: admission.UncertainHold},
+		"created":                     {status: http.StatusCreated, body: answer(counts), kind: admission.UncertainHold},
+		"refused":                     {status: http.StatusNotFound, free: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			gate := &scriptedGate{}
-			h := start(t, options{gate: gate})
-			extra := ""
-			if test.stream {
-				extra = `"stream_options":{"include_usage":true},`
-			}
-			resp := h.post(chatBody(test.stream, "fake:"+test.script, extra))
-			body, _ := io.ReadAll(resp.Body)
+			stream := strings.HasPrefix(test.body, "data:")
+			h := start(t, options{gate: gate, snapshot: priced, provider: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if stream {
+					w.Header().Set("Content-Type", "text/event-stream")
+				}
+				w.WriteHeader(max(test.status, http.StatusOK))
+				_, _ = io.WriteString(w, test.body)
+			})})
+			_, _ = io.ReadAll(h.post(chatBody(stream, "hi", "")).Body)
 			eventually(t, "settlement", func() bool { return len(gate.settled()) == 1 })
-			want := test.want
-			if want == reported {
-				want = totalIn(t, string(body))
+			got := gate.settled()[0].result
+			if (got == nil) != test.free {
+				t.Fatalf("result = %+v", got)
 			}
-			got, reserved := gate.settled()[0], gate.admitted[0]
-			if got.used != want || got.id != reserved.ID {
-				t.Errorf("closed with %+v, want %d for %s", got, want, reserved.ID)
+			if test.free {
+				return
 			}
-			if least := int64(1024); reserved.Tokens <= least { // the default output limit, and some input
-				t.Errorf("estimate = %d", reserved.Tokens)
+			want, basis := test.output, admission.ProviderReported
+			if want == 0 {
+				want, basis = 1024, admission.Estimated
+			}
+			if got.Kind != test.kind || got.Basis != basis || got.OutputTokens != want {
+				t.Errorf("result = %+v", got)
 			}
 		})
 	}
 }
 
-func totalIn(t *testing.T, body string) int64 {
-	t.Helper()
-	at := strings.LastIndex(body, `"usage":`)
-	if at < 0 {
-		t.Fatalf("no usage in %s", body)
+// Covers INV-08.
+func TestChargesWhatWasReallyUsed(t *testing.T) {
+	const (
+		reported = "reported" // the numbers in the provider's answer
+		held     = "held"     // the estimate, in full
+		kept     = "kept"     // the estimate too, but the answer is complete
+		released = "released"
+	)
+	for name, test := range map[string]struct {
+		script string
+		stream bool
+		want   string
+	}{
+		"answer":                {`{"text":"ok"}`, false, reported},
+		"stream":                {`{"text":"ok"}`, true, reported},
+		"answer without usage":  {`{"text":"ok","omit_usage":true}`, false, kept},
+		"stream without usage":  {`{"text":"ok","omit_usage":true}`, true, kept},
+		"cut stream":            {`{"text":"ok","disconnect_after":1}`, true, held},
+		"cut answer":            {`{"text":"ok","disconnect_after":1}`, false, held},
+		"refused":               {`{"status":400}`, false, released},
+		"refused stream":        {`{"status":429}`, true, released},
+		"overloaded":            {`{"status":503}`, false, released},
+		"overloaded, Anthropic": {`{"status":529}`, true, released},
+		"failed":                {`{"status":500}`, false, held},
+		"failed stream":         {`{"status":502}`, true, held},
+		"proxy timed out":       {`{"status":504}`, false, held},
+	} {
+		t.Run(name, func(t *testing.T) {
+			gate := &scriptedGate{}
+			h := start(t, options{gate: gate, snapshot: priced})
+			resp := h.post(chatBody(test.stream, "fake:"+test.script, ""))
+			_, _ = io.ReadAll(resp.Body)
+			eventually(t, "settlement", func() bool { return len(gate.settled()) == 1 })
+			reserved, got := gate.admitted[0], gate.settled()[0]
+			attempt := reserved.Attempt
+			if attempt.InputTokens < 20 || attempt.OutputTokens != 1024 || reserved.Cost != 3*attempt.InputTokens+15*attempt.OutputTokens {
+				t.Errorf("reserved = %+v", reserved)
+			}
+			if attempt.RequestID != resp.Header.Get("X-Request-Id") || attempt.TenantID != "t_dev" || attempt.ProjectID != "p_dev" || attempt.KeyID != "k_dev" ||
+				attempt.Alias != "chat-default" || attempt.DeploymentID != "d_fake" || attempt.PriceVersion != 4 || attempt.PolicyVersion != 1 {
+				t.Errorf("attempt = %+v", attempt)
+			}
+			if got.name != attempt.Name() {
+				t.Errorf("closed %s, want %s", got.name, attempt.Name())
+			}
+			if (got.result == nil) != (test.want == released) {
+				t.Fatalf("result = %+v, want %s", got.result, test.want)
+			}
+			if got.result == nil {
+				return
+			}
+			result := *got.result
+			if result.Outcome == "" {
+				t.Error("no outcome")
+			}
+			result.Outcome = ""
+			want := admission.Result{Kind: admission.UncertainHold, Basis: admission.Estimated, InputTokens: attempt.InputTokens, OutputTokens: attempt.OutputTokens, Cost: reserved.Cost}
+			switch test.want {
+			case kept:
+				want.Kind = admission.Settlement
+			case reported:
+				if result.OutputTokens <= 0 || result.InputTokens <= 0 || result.OutputTokens == attempt.OutputTokens {
+					t.Errorf("tokens = %+v", result)
+				}
+				want = admission.Result{
+					Kind: admission.Settlement, Basis: admission.ProviderReported, InputTokens: result.InputTokens, OutputTokens: result.OutputTokens,
+					Cost: 3*result.InputTokens + 15*result.OutputTokens,
+				}
+			}
+			if result != want {
+				t.Errorf("result = %+v, want %+v", result, want)
+			}
+		})
 	}
-	document := body[at+len(`"usage":`):]
-	document = document[:strings.Index(document, "}")+1]
-	var usage struct {
-		Total int64 `json:"total_tokens"`
-	}
-	if err := json.Unmarshal([]byte(document), &usage); err != nil || usage.Total == 0 {
-		t.Fatalf("usage %s: %v", document, err)
-	}
-	return usage.Total
 }
 
 func TestAnUnreachableProviderCostsNoTokens(t *testing.T) {
@@ -214,8 +353,8 @@ func TestAnUnreachableProviderCostsNoTokens(t *testing.T) {
 	h.policies.Current().Deployments[0].BaseURL = "http://127.0.0.1:1"
 	h.post(chatBody(false, "hi", ""))
 	eventually(t, "settlement", func() bool { return len(gate.settled()) == 1 })
-	if used := gate.settled()[0].used; used != 0 {
-		t.Errorf("used = %d", used)
+	if result := gate.settled()[0].result; result != nil {
+		t.Errorf("result = %+v", result)
 	}
 }
 
@@ -227,8 +366,8 @@ func TestAClientThatLeavesIsStillSettled(t *testing.T) {
 	_, _ = resp.Body.Read(make([]byte, 1))
 	leave()
 	eventually(t, "settlement", func() bool { return len(gate.settled()) == 1 })
-	if used := gate.settled()[0].used; used != keepEstimate || gate.attempts != 1 {
-		t.Errorf("used = %d after %d attempts", used, gate.attempts)
+	if result := gate.settled()[0].result; result == nil || result.Kind != admission.UncertainHold || result.Outcome != outcomeCancelled || gate.attempts != 1 {
+		t.Errorf("result = %+v after %d attempts", result, gate.attempts)
 	}
 }
 
@@ -265,8 +404,8 @@ func TestSettlementIsTriedAgain(t *testing.T) {
 	h := start(t, options{gate: gate})
 	h.post(chatBody(false, "hi", ""))
 	eventually(t, "settlement", func() bool { return len(gate.settled()) == 1 })
-	if used := gate.settled()[0].used; used <= 0 {
-		t.Errorf("used = %d, the real number was lost", used)
+	if result := gate.settled()[0].result; result == nil || result.Basis != admission.ProviderReported {
+		t.Errorf("result = %+v, the real numbers were lost", result)
 	}
 }
 
@@ -285,7 +424,7 @@ func TestShutdownMakesOneLastAttemptAndSaysWhatIsLeft(t *testing.T) {
 	if waited := time.Since(started); waited > 3*time.Second {
 		t.Errorf("shutdown took %s", waited)
 	}
-	if logs := h.logs.String(); !strings.Contains(logs, "reservation not closed") || !strings.Contains(logs, gate.admitted[0].ID) {
+	if logs := h.logs.String(); !strings.Contains(logs, "reservation not closed") || !strings.Contains(logs, gate.admitted[0].Attempt.Name()) {
 		t.Errorf("logs = %s", logs)
 	}
 }
@@ -313,7 +452,7 @@ func TestAnOutageDoesNotCollectSettlementsWithoutLimit(t *testing.T) {
 	for range mostUnsettled {
 		h.server.settling <- struct{}{}
 	}
-	h.server.settle(h.server.settling, admission.Request{ID: "one-too-many"}, 0)
+	h.server.settle(h.server.settling, admission.Request{Attempt: admission.Attempt{RequestID: "one-too-many"}}, nil)
 	h.server.unsettled.Wait()
 	if !strings.Contains(h.logs.String(), "one-too-many") {
 		t.Error("the lost settlement is not in the log")
@@ -343,7 +482,7 @@ func TestGatewaysShareOneConcurrencyLimit(t *testing.T) {
 		t.Cleanup(func() { _ = gate.Disconnect() })
 		gateways = append(gateways, start(t, options{gate: gate, provider: provider, snapshot: func(s string) string {
 			s = strings.ReplaceAll(s, "t_dev", tenant)
-			return strings.Replace(s, `"limits": []`, `"limits": [{"scope":"tenant","id":"`+tenant+`","concurrency":3}]`, 1)
+			return strings.Replace(s, `"limits": []`, `"limits": [{"scope":"tenant","id":"`+tenant+`","concurrency":3,"monthly_budget_micro_usd":1000}]`, 1)
 		}}))
 	}
 	var clients sync.WaitGroup

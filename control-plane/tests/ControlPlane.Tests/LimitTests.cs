@@ -40,21 +40,22 @@ public sealed class LimitTests(RoutingDatabase database) : IClassFixture<Routing
         var world = await World.CreateAsync(database.Api);
         var path = PathOf(world, scope);
         var empty = await Platform.GetAsync(path);
-        Assert.Equal((HttpStatusCode.OK, "\"0\"", "rpm=null burst=null tpm=null concurrency=null"), (empty.Status, empty.ETag, Values(empty)));
+        Assert.Equal((HttpStatusCode.OK, "\"0\"", "rpm=null burst=null tpm=null concurrency=null monthly_budget_micro_usd=null"), (empty.Status, empty.ETag, Values(empty)));
 
         Assert.Equal(HttpStatusCode.PreconditionRequired, (await Platform.SendAsync("PUT", path, new { rpm = 1 })).Status);
-        var first = await Platform.SendAsync("PUT", path, new { rpm = 60, burst = 100, concurrency = 0 }, empty.ETag);
-        Assert.Equal((HttpStatusCode.OK, "\"1\"", "rpm=60 burst=100 tpm=null concurrency=0"), (first.Status, first.ETag, Values(first)));
+        var first = await Platform.SendAsync("PUT", path, new { rpm = 60, burst = 100, concurrency = 0, monthly_budget_micro_usd = 1_000_000_000_000_000 }, empty.ETag);
+        Assert.Equal((HttpStatusCode.OK, "\"1\"", "rpm=60 burst=100 tpm=null concurrency=0 monthly_budget_micro_usd=1000000000000000"), (first.Status, first.ETag, Values(first)));
         Assert.Equal(HttpStatusCode.PreconditionFailed, (await Platform.SendAsync("PUT", path, new { rpm = 1 }, empty.ETag)).Status);
 
-        var second = await Platform.SendAsync("PUT", path, new { tpm = 1_000_000_000 }, first.ETag);
-        Assert.Equal(("\"2\"", "rpm=null burst=null tpm=1000000000 concurrency=null"), (second.ETag, Values(second)));
+        var second = await Platform.SendAsync("PUT", path, new { tpm = 1_000_000_000, monthly_budget_micro_usd = 0 }, first.ETag);
+        Assert.Equal(("\"2\"", "rpm=null burst=null tpm=1000000000 concurrency=null monthly_budget_micro_usd=0"), (second.ETag, Values(second)));
         var read = await Platform.GetAsync(path);
         Assert.Equal((second.ETag, Values(second)), (read.ETag, Values(read)));
 
         var events = await Events(scope switch { "tenant" => world.Tenant, "project" => world.Project, _ => world.Key });
         Assert.Equal(2, events.Count);
-        Assert.Equal("""{"rpm": {"to": 60, "from": null}, "burst": {"to": 100, "from": null}, "concurrency": {"to": 0, "from": null}}""", events[0]);
+        Assert.Equal("""{"rpm": {"to": 60, "from": null}, "burst": {"to": 100, "from": null}, "concurrency": {"to": 0, "from": null}, "monthly_budget_micro_usd": {"to": 1000000000000000, "from": null}}""", events[0]);
+        Assert.Contains("""{"to": 0, "from": 1000000000000000}""", events[1], StringComparison.Ordinal);
     }
 
     [Fact]
@@ -74,6 +75,10 @@ public sealed class LimitTests(RoutingDatabase database) : IClassFixture<Routing
         await Expect(true, new { rpm = 5 });
         await Expect(false, new { rpm = 5 });
         await Expect(true, new { });
+        await Expect(true, new { monthly_budget_micro_usd = 5 });
+        await Expect(true, new { monthly_budget_micro_usd = 6 });
+        await Expect(false, new { monthly_budget_micro_usd = 6 });
+        await Expect(true, new { });
         await Expect(false, new { });
     }
 
@@ -88,7 +93,10 @@ public sealed class LimitTests(RoutingDatabase database) : IClassFixture<Routing
     [InlineData(null, """{"rpm":"5"}""")]
     [InlineData(null, """{"rpm":1.5}""")]
     [InlineData(null, """{"rpm":99999999999999999999}""")]
-    [InlineData(null, """{"monthly_budget_micro_usd":5}""")]
+    [InlineData("monthly_budget_micro_usd", """{"monthly_budget_micro_usd":-1}""")]
+    [InlineData("monthly_budget_micro_usd", """{"monthly_budget_micro_usd":1000000000000001}""")]
+    [InlineData(null, """{"monthly_budget_micro_usd":0.5}""")]
+    [InlineData(null, """{"monthly_budget_usd":5}""")]
     public async Task Bad_values_are_refused_with_the_name_of_the_field(string? field, string body)
     {
         var world = await World.CreateAsync(database.Api);
@@ -138,6 +146,32 @@ public sealed class LimitTests(RoutingDatabase database) : IClassFixture<Routing
     }
 
     [Fact]
+    public async Task No_budget_may_be_above_what_contains_it()
+    {
+        var world = await World.CreateAsync(database.Api);
+        string tenant = PathOf(world, "tenant"), project = PathOf(world, "project"), key = PathOf(world, "key");
+        async Task Expect(string path, long budget, string? refusal)
+        {
+            var reply = await Put(path, new { monthly_budget_micro_usd = budget });
+            Assert.True(refusal is null == (reply.Status == HttpStatusCode.OK), reply.Text);
+            if (refusal is not null)
+            {
+                Assert.Equal(["monthly_budget_micro_usd"], Fields(reply));
+                Assert.Contains(refusal, reply.Text, StringComparison.Ordinal);
+            }
+        }
+        await Expect(project, 5000, null); // the tenant has no budget yet
+        await Expect(tenant, 1000, null);
+        await Expect(project, 1001, "tenant");
+        await Saved(project, new { });
+        await Expect(key, 1001, "tenant");
+        await Expect(project, 600, null);
+        await Expect(key, 601, "project");
+        await Expect(key, 600, null);
+        await Expect(project, 1000, null);
+    }
+
+    [Fact]
     public async Task A_parent_can_be_lowered_below_its_children()
     {
         var world = await World.CreateAsync(database.Api);
@@ -183,19 +217,19 @@ public sealed class LimitTests(RoutingDatabase database) : IClassFixture<Routing
     public async Task A_rotated_key_gives_its_limits_to_its_successor()
     {
         var world = await World.CreateAsync(database.Api);
-        await Saved(PathOf(world, "key"), new { rpm = 5, concurrency = 0 });
+        await Saved(PathOf(world, "key"), new { rpm = 5, concurrency = 0, monthly_budget_micro_usd = 7 });
         var next = await Platform.PostAsync(world.KeyPath + "/rotate", new { });
         var limits = await Platform.GetAsync($"{world.ProjectPath}/keys/{next["id"]}/limits");
-        Assert.Equal(("\"1\"", "rpm=5 burst=null tpm=null concurrency=0"), (limits.ETag, Values(limits)));
-        Assert.Single(await Events(next["id"]));
+        Assert.Equal(("\"1\"", "rpm=5 burst=null tpm=null concurrency=0 monthly_budget_micro_usd=7"), (limits.ETag, Values(limits)));
+        Assert.Contains("\"monthly_budget_micro_usd\": {\"to\": 7, \"from\": null}", Assert.Single(await Events(next["id"])), StringComparison.Ordinal);
     }
 
     [Fact]
     public async Task A_snapshot_has_the_limits_of_everything_that_works()
     {
         var world = await World.CreateAsync(database.Api);
-        await Saved(PathOf(world, "tenant"), new { rpm = 100, burst = 200 });
-        await Saved(PathOf(world, "project"), new { tpm = 0 });
+        await Saved(PathOf(world, "tenant"), new { rpm = 100, burst = 200, monthly_budget_micro_usd = 9 });
+        await Saved(PathOf(world, "project"), new { monthly_budget_micro_usd = 0 });
         await Saved(PathOf(world, "key"), new { concurrency = 3 });
         string[] ids = [world.Tenant, world.Project, world.Key];
         async Task<string[]> Compiled()
@@ -203,8 +237,8 @@ public sealed class LimitTests(RoutingDatabase database) : IClassFixture<Routing
             var json = JsonDocument.Parse((await database.Compile()).ToJson()).RootElement;
             return [.. json.GetProperty("limits").EnumerateArray().Where(l => ids.Contains(l.GetProperty("id").GetString())).Select(l => l.GetRawText())];
         }
-        string tenant = $$"""{"scope":"tenant","id":"{{world.Tenant}}","rpm":100,"burst":200}""",
-            project = $$"""{"scope":"project","id":"{{world.Project}}","tpm":0}""", key = $$"""{"scope":"key","id":"{{world.Key}}","concurrency":3}""";
+        string tenant = $$"""{"scope":"tenant","id":"{{world.Tenant}}","rpm":100,"burst":200,"monthly_budget_micro_usd":9}""",
+            project = $$"""{"scope":"project","id":"{{world.Project}}","monthly_budget_micro_usd":0}""", key = $$"""{"scope":"key","id":"{{world.Key}}","concurrency":3}""";
         Assert.Equal([tenant, project, key], await Compiled());
 
         await Platform.PatchAsync(world.ProjectPath, new { status = "disabled" }, "\"1\"");

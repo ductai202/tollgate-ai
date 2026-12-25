@@ -281,6 +281,7 @@ components:
                 - concurrency_limited
                 - rate_limited
                 - token_rate_limited
+                - budget_exceeded
                 - provider_error
                 - provider_outcome_unknown
                 - stream_interrupted

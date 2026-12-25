@@ -38,6 +38,7 @@ public sealed class AccessTests(PostgresServer server)
         [$"PUT {P}/limits"] = ("admin", new { rpm = 10 }),
         [$"GET {K}/limits"] = ("viewer", null),
         [$"PUT {K}/limits"] = ("admin", new { rpm = 10 }),
+        [$"GET {T}/usage"] = ("viewer", null),
         [$"GET {T}/audit-events"] = ("admin", null),
         ["GET /audit-events"] = ("platform", null),
         ["GET /routing/draft"] = ("platform", null),

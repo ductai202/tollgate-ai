@@ -39,16 +39,18 @@ erDiagram
 | `routing_draft` | `id`, `content`, `updated_at`, `row_version` | One row. `content` holds the deployments, prices, and aliases as one document |
 | `policy_versions` | `version`, `content`, `publisher_issuer`, `publisher_subject`, `published_at`, `rolled_back_from` | `PK (version)`. Rows are never updated. Routing only, never keys |
 | `policy_counter` | `id`, `version`, `changed_at` | One row. Raised by every change that a snapshot can show |
-| `limits` (Phase 5) | `tenant_id`, `scope_type`, `scope_id`, `rpm`, `burst`, `tpm`, `concurrency`, `row_version`. Phase 5b adds `monthly_budget_micro_usd` | `PK (scope_type, scope_id)`. A null value is no limit, and 0 blocks |
+| `limits` (Phase 5) | `tenant_id`, `scope_type`, `scope_id`, `rpm`, `burst`, `tpm`, `concurrency`, `monthly_budget_micro_usd`, `row_version` | `PK (scope_type, scope_id)`. A null value is no limit, and 0 blocks |
 
 Routing was first designed as five tables. [ADR-0010](../adr/0010-policy-versions.md) explains why it is one document.
 
 ### Accounting (Phase 5)
 
+Open reservations exist only in Redis.
+
 | Table | Key columns | Constraints |
 | --- | --- | --- |
-| `reservations` | `request_id`, `attempt_no`, `tenant_id`, `project_id`, `api_key_id`, `deployment_id`, `reserved_micro_usd`, `state`, `expires_at` | `PK (request_id, attempt_no)` |
-| `usage_entries` | `id`, `request_id`, `attempt_no`, `kind`, `sequence`, `basis`, token counts by class, `cost_micro_usd`, `price_version`, `policy_version`, `outcome`, `occurred_at` | `UNIQUE (request_id, attempt_no, kind, sequence)`. Append-only |
+| `usage_entries` | `id`, `tenant_id`, `project_id`, `api_key_id`, `request_id`, `attempt_no`, `kind`, `sequence`, `basis`, `outcome`, `alias`, `deployment_id`, `price_version`, `policy_version`, estimated and charged token counts, `cost_micro_usd`, `month`, `occurred_at`, `recorded_at` | `UNIQUE (request_id, attempt_no, kind, sequence)`, and only one row per attempt that is not an `adjustment`. Append-only. No foreign keys, see [the design](limits-and-ledger.md#5b-from-estimate-to-ledger) |
+| `usage_rejects` | `stream_id`, `fields`, `reason`, `recorded_at` | `PK (stream_id)`. Usage events that could not be understood, and second charges for the same attempt |
 
 - `kind` is `settlement`, `uncertain_hold`, or `adjustment`.
 - `basis` is `estimated`, `provider_reported`, or `reconciled`.
@@ -70,7 +72,7 @@ Routing was first designed as five tables. [ADR-0010](../adr/0010-policy-version
 - **Money** is a `bigint` in micro-USD. Each attempt's cost is rounded up once, so rounding adds less than one micro-USD per attempt. Floating point is not used.
 - **Tenant isolation** has three layers: authorization in the application, tenant ID in composite foreign keys, and PostgreSQL row-level security as a safety net. The application role does not own the tables and cannot bypass row-level security.
 - **Concurrent edits** are detected with `row_version`, exposed as `ETag`. A stale update returns `412`.
-- **Transactions.** A configuration change and its audit event commit together. From Phase 5, a revocation, its audit event, and its outbox row commit together. A usage event updates the reservation and inserts the ledger entry together, and is acknowledged in Redis only after the commit.
+- **Transactions.** A configuration change and its audit event commit together. From Phase 5, a revocation, its audit event, and its outbox row commit together. A usage event is deleted from Redis only after its ledger entry is committed.
 - **Duplicates** from the usage stream hit the unique constraint and change nothing.
 - **Migrations** are backward-compatible for one release (expand, then contract) and run as a separate job, never at application startup.
 - **Retention defaults:** ledger 13 months, audit 12 months, operational rows 30 days. Prompts and responses are not stored.

@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using Microsoft.EntityFrameworkCore;
-using Npgsql;
 using StackExchange.Redis;
 using Tollgate.ControlPlane.Data;
 
@@ -10,94 +9,31 @@ namespace Tollgate.ControlPlane.Revocation;
 /// Copies the outbox to Redis, where gateways see a revocation with their next request (ADR-0002).
 /// It may fail for as long as it wants: the messages wait, and snapshots remove the key as well.
 /// </summary>
-public sealed partial class RevocationRelay(IConfiguration configuration, ILogger<RevocationRelay> log) : BackgroundService
+public sealed partial class RevocationRelay(IConfiguration configuration, ILogger<RevocationRelay> log) : RedisWorker(configuration)
 {
-    private const long LockId = 7_655_001; // any number that nothing else in this database uses
-    private const int BatchSize = 100;
+    private const long LockId = 7_655_001; // any number that nothing else in this database uses. The recorder has the next one
 
     /// <summary>Longer than the 15 minutes that a gateway may use an old snapshot, which still has the key.</summary>
     private static readonly TimeSpan MarkerLife = TimeSpan.FromHours(24);
-    private static readonly TimeSpan Pause = TimeSpan.FromMilliseconds(500), LogPause = TimeSpan.FromMinutes(1),
-        CleanUpPause = TimeSpan.FromHours(1), KeepSent = TimeSpan.FromDays(30);
-
-    // Without the application's logger, because EF Core would log every failed attempt, twice a second.
-    private readonly DbContextOptions<ControlPlaneDb> database = new DbContextOptionsBuilder<ControlPlaneDb>()
-        .UseNpgsql(configuration.GetConnectionString("ControlPlane")).Options;
+    private static readonly TimeSpan CleanUpPause = TimeSpan.FromHours(1), KeepSent = TimeSpan.FromDays(30);
 
     /// <summary>Well below the time after which PostgreSQL ends the transaction, and with it the lock (UseRelayAsync).</summary>
     private static readonly TimeSpan SendTime = TimeSpan.FromSeconds(10);
     private DateTimeOffset nextCleanUp;
 
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
-    {
-        if (configuration.GetConnectionString(RedisSettings.Name) is not { Length: > 0 } text)
-        {
-            LogOff(log); // only in Development, see StartupChecks
-            return;
-        }
-
-        ConnectionMultiplexer? redis = null;
-        DateTimeOffset nextLog = default;
-        var failing = false;
-        try
-        {
-            while (!stoppingToken.IsCancellationRequested)
-            {
-                var sent = 0;
-                try
-                {
-                    redis ??= await ConnectionMultiplexer.ConnectAsync(RedisSettings.TryParse(text)
-                        ?? throw new InvalidOperationException("ConnectionStrings:Redis is not valid."));
-                    if (await SendAsync(redis.GetDatabase(), stoppingToken) is { } count)
-                    {
-                        sent = count;
-                        if (failing)
-                        {
-                            failing = false;
-                            LogWorking(log);
-                        }
-                    }
-                }
-                catch (Exception error) when (!stoppingToken.IsCancellationRequested)
-                {
-                    // Every kind of error, because one that leaves this method would stop the whole control plane.
-                    if (DateTimeOffset.UtcNow >= nextLog)
-                    {
-                        nextLog = DateTimeOffset.UtcNow + LogPause;
-                        failing = true;
-                        LogFailing(log, Describe(error));
-                    }
-                }
-                if (sent < BatchSize)
-                {
-                    await Task.Delay(Pause, stoppingToken);
-                }
-            }
-        }
-        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-        {
-            // The control plane is stopping.
-        }
-        finally
-        {
-            if (redis is not null)
-            {
-                await redis.DisposeAsync();
-            }
-        }
-    }
+    protected override int BatchSize => 100;
 
     /// <summary>
     /// Sends one batch, and returns its size, or null if another control plane is sending. A crash after Redis was
     /// written and before the commit sends the same rows again. That is harmless: SET and DEL give the same result a
     /// second time, and the rows come in the same order, so the newest change of each target is still the last one.
     /// </summary>
-    private async Task<int?> SendAsync(IDatabase redis, CancellationToken cancel)
+    protected override async Task<int?> RunBatchAsync(IDatabase redis, CancellationToken cancel)
     {
-        await using var db = new ControlPlaneDb(database);
+        await using var db = OpenDatabase();
         await using var transaction = await db.Database.BeginTransactionAsync(cancel);
         // One sender at a time, or a slow one could overwrite a newer change. The lock ends with the transaction.
-        if (!(await db.Database.SqlQuery<bool>($"SELECT pg_try_advisory_xact_lock({LockId}) AS \"Value\"").ToListAsync(cancel)).Single())
+        if (!await db.TryLockAsync(LockId, cancel))
         {
             return null;
         }
@@ -133,13 +69,9 @@ public sealed partial class RevocationRelay(IConfiguration configuration, ILogge
         return rows.Count;
     }
 
-    /// <summary>The kind of error only. The message of a library can hold addresses and names.</summary>
-    private static string Describe(Exception error) => error switch
-    {
-        RedisException or RedisTimeoutException => $"Redis, {error.GetType().Name}",
-        NpgsqlException or InvalidOperationException { InnerException: NpgsqlException } => $"PostgreSQL, {(error as PostgresException)?.SqlState ?? error.GetType().Name}",
-        _ => error.GetType().Name,
-    };
+    protected override void ReportOff() => LogOff(log);
+    protected override void ReportFailing(string problem) => LogFailing(log, problem);
+    protected override void ReportWorking() => LogWorking(log);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "ConnectionStrings:Redis is not set. Revocations reach gateways only with the next snapshot")]
     private static partial void LogOff(ILogger logger);

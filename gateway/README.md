@@ -116,7 +116,7 @@ New to Go? [Reading the gateway code as a C# developer](../docs/guides/go-for-cs
 | `internal/server` | Request lifecycle, streaming, cancellation, shutdown |
 | `internal/api` | Public request, response, and error formats |
 | `internal/policy` | Snapshot validation, authentication, alias resolution, freshness |
-| `internal/admission` | Limits and revocation, with the scripts that run in Redis |
+| `internal/admission` | Limits, budgets, and revocation, with the scripts that run in Redis |
 | `internal/distribution` | Getting snapshots from the control plane |
 | `internal/provider` | Translation to and from each provider's format |
 | `internal/sse` | Bounded event-stream reader |

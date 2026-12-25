@@ -89,7 +89,7 @@ const mostUnsettled = 1000
 // Gate decides whether a request may start, and learns what it really used.
 type Gate interface {
 	Admit(ctx context.Context, request admission.Request) (admission.Decision, error)
-	Close(ctx context.Context, request admission.Request, used int64) error
+	Close(ctx context.Context, request admission.Request, result *admission.Result) error
 }
 
 // New returns a server that enforces the policy in the store. It asks for a

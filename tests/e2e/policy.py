@@ -4,7 +4,7 @@ Usage: python tests/e2e/policy.py [--keep]. Needs only Docker and Python.
 """
 
 import base64, hashlib, hmac, json, os, pathlib, secrets, subprocess, sys, tempfile, time
-import urllib.error, urllib.request
+import concurrent.futures, urllib.error, urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 ADMIN, GATEWAY, OPS = "http://127.0.0.1:18090/admin/v1", "http://127.0.0.1:18080/v1", "http://127.0.0.1:18081"
@@ -68,7 +68,7 @@ def edit(path, body):
 def publish(*models):
     deployments = [{
         "id": f"d_{name}", "provider": provider, "region": "eu", "base_url": address, "upstream_model": "fake-1", "credential_ref": "none",
-        "retention": "zero", "context_tokens": 128000, "capabilities": [], "price": {"input_micro_usd_per_mtok": 1, "output_micro_usd_per_mtok": 1},
+        "retention": "zero", "context_tokens": 128000, "capabilities": [], "price": {"input_micro_usd_per_mtok": 1_000_000, "output_micro_usd_per_mtok": 1_000_000},
     } for name, provider, address in models]
     aliases = [{"name": name, "strategy": "static", "default_max_output_tokens": 100, "retry_uncertain": False,
                 "deployments": [{"id": f"d_{name}", "priority": 1}]} for name, _, _ in models]
@@ -83,12 +83,49 @@ def code(answer):
     return status, ((body or {}).get("error") or {}).get("code")
 
 
-def limits(project, issued, key):
-    path = f"{project}/keys/{issued['id']}/limits"
+def put_limits(owner, **values):
+    _, etag = admin("GET", owner + "/limits")
+    admin("PUT", owner + "/limits", dict.fromkeys(("rpm", "burst", "tpm", "concurrency", "monthly_budget_micro_usd")) | values, etag)
 
+
+def spending(compose, tenant, project, key):
+    """One micro-USD is one token here. Every call to the provider must be in the ledger, once."""
+    issued, _ = admin("POST", project + "/keys", {"name": "spender", "aliases": ["chat"]})
+    budget = 600  # one request reserves about 150
+    put_limits(f"{project}/keys/{issued['id']}", monthly_budget_micro_usd=budget)
+    wait("a key with a small budget calls a model", lambda: chat(issued["token"])[0] == 200)
+    with concurrent.futures.ThreadPoolExecutor(8) as pool:
+        answers = [code(a) for a in pool.map(lambda _: chat(issued["token"]), range(200))]
+    assert set(answers) <= {(200, None), (429, "budget_exceeded")} and answers[-1][0] == 429, set(answers)
+
+    def called():
+        return compose("logs", "--no-color", "fake-provider", capture=True).count("provider call")
+
+    def report(group):
+        return admin("GET", f"{tenant}/usage?group_by={group}")[0]
+
+    wait("every call to the provider is in the ledger", lambda: report("api_key")["total"]["attempts"] == called())
+    [spent] = [g["cost_micro_usd"] for g in report("api_key")["groups"] if g["key"] == issued["id"]]
+    assert 0 < spent <= budget, spent
+    print(f"ok   a key spent {spent} of {budget}, with {answers.count((200, None)) + 1} requests, and was then refused")
+
+    compose("stop", "control-plane")
+    before = called()
+    for _ in range(3):
+        assert chat(key)[0] == 200
+    compose("start", "control-plane")
+    wait("the control plane answers", lambda: call("GET", ADMIN + "/tenants", admin_token())[0] == 200, 60)
+    assert called() == before + 3
+    wait("events waited for the control plane", lambda: report("day")["total"]["attempts"] == called())
+    for group in ("day", "project", "api_key", "alias", "deployment"):
+        answer = report(group)
+        assert sum(g["cost_micro_usd"] for g in answer["groups"]) == answer["total"]["cost_micro_usd"] > 0, answer
+    print("ok   every report has the same sum")
+
+
+def limits(project, issued, key):
     def put(**values):
-        _, etag = admin("GET", path)
-        admin("PUT", path, {"rpm": None, "burst": None, "tpm": None, "concurrency": None} | values, etag)
+        put_limits(f"{project}/keys/{issued['id']}", **values)
 
     put(rpm=1, burst=3)
     wait("a request limit applies", lambda: code(chat(key)) == (429, "rate_limited"))
@@ -122,6 +159,8 @@ def scenario(compose, private):
     project = tenant + "/projects/" + admin("POST", tenant + "/projects", {"name": "App"})[0]["id"]
     issued, _ = admin("POST", project + "/keys", {"name": "backend", "aliases": ["chat"]})
     key = issued["token"]
+    wait("a tenant without a budget is blocked", lambda: code(chat(key)) == (429, "budget_exceeded"))
+    put_limits(tenant, monthly_budget_micro_usd=1_000_000)
     wait("a new key calls a model", lambda: chat(key)[0] == 200)
 
     second = publish(fake, ("elsewhere", "openai", "https://not-allowed.example"))
@@ -142,6 +181,7 @@ def scenario(compose, private):
     wait("policy is fresh again", lambda: policy().get("freshness") == "fresh")
 
     limits(project, issued, key)
+    spending(compose, tenant, project, key)
     for number in range(3):  # polling alone could be lucky once, but not three times
         another, _ = admin("POST", project + "/keys", {"name": f"short-{number}", "aliases": ["chat"]})
         wait("another key calls a model", lambda: chat(another["token"])[0] == 200)

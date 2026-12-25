@@ -41,14 +41,14 @@ Limits must hold across replicas with low latency. Usage must be durable and aud
 
 ## Implementation
 
-Built in Phase 5a: rates and concurrency.
+Built in Phase 5a and 5b: rates, concurrency, budgets, and the ledger.
 
-- [admit.lua](../../gateway/internal/admission/admit.lua) checks revocation, concurrency, request rate, and token rate at three scopes, then reserves for the attempt. [close.lua](../../gateway/internal/admission/close.lua) replaces the estimate by the real tokens, once.
+- [admit.lua](../../gateway/internal/admission/admit.lua) checks revocation, concurrency, request rate, token rate, and monthly budgets at three scopes, then reserves for the attempt. [close.lua](../../gateway/internal/admission/close.lua) replaces the estimate by the real tokens and cost, and adds one event to the stream `usage-events`. It does this once for each attempt.
 - `admit` and `settle` in [reserve.go](../../gateway/internal/server/reserve.go) call them around the provider call. Without an answer from Redis within a second, the client gets 503.
+- [UsageRecorder.cs](../../control-plane/src/ControlPlane/Usage/UsageRecorder.cs) moves the events to `usage_entries`. The database allows one charge per attempt.
 
 Designed, not built:
 
-- **Phase 5b:** budgets in the same scripts, the `usage-events` stream, and the ledger.
 - **Phase 5c:** the `hydrated` marker that blocks admission, the sweeper for stale reservations, and rebuilding. See [Limits, budgets, and ledger](../architecture/limits-and-ledger.md).
 
 ## Consequences

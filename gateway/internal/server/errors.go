@@ -42,6 +42,8 @@ func errLimit(decision admission.Decision) *api.Error {
 		return limited("rate_limited", "Too many requests per minute.")
 	case admission.Tokens:
 		return limited("token_rate_limited", "Too many tokens per minute. The input and the output limit both count.")
+	case admission.Budget:
+		return &api.Error{Status: http.StatusTooManyRequests, Type: "insufficient_quota", Code: "budget_exceeded", NoRetry: true, Message: "The monthly budget does not cover this request, or none is set."}
 	default:
 		return errAdmissionUnavailable()
 	}

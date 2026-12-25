@@ -307,7 +307,7 @@ func (u *anthropicUsage) tokens() *api.Usage {
 		return *p
 	}
 	prompt := value(u.Input) + value(u.CacheWrite) + value(u.CacheRead) // Input excludes cached tokens
-	return &api.Usage{PromptTokens: prompt, CompletionTokens: value(u.Output), TotalTokens: prompt + value(u.Output)}
+	return &api.Usage{PromptTokens: &prompt, CompletionTokens: new(value(u.Output)), TotalTokens: prompt + value(u.Output)}
 }
 
 // finishReason fails for reasons that do not end an answer, and for new ones.

@@ -9,6 +9,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"math/big"
 	"net/url"
 	"regexp"
 	"slices"
@@ -135,6 +136,23 @@ type Price struct {
 	OutputMicroUSDPerMTok int64 `json:"output_micro_usd_per_mtok"`
 }
 
+// MostMicroUSD is the largest budget and the largest cost of one attempt: 10^9 USD.
+const MostMicroUSD = 1e15
+
+// Cost returns the price of the tokens in micro-USD, rounded up once.
+func (p Price) Cost(input, output int64) int64 {
+	const million = 1_000_000
+	product := func(tokens, price int64) *big.Int {
+		return new(big.Int).Mul(big.NewInt(max(tokens, 0)), big.NewInt(price))
+	}
+	sum := product(input, p.InputMicroUSDPerMTok)
+	sum.Add(sum, product(output, p.OutputMicroUSDPerMTok)).Add(sum, big.NewInt(million-1)).Quo(sum, big.NewInt(million))
+	if !sum.IsInt64() {
+		return MostMicroUSD
+	}
+	return min(sum.Int64(), MostMicroUSD)
+}
+
 // Supports reports whether the deployment declares a capability.
 func (d *Deployment) Supports(capability string) bool {
 	return slices.Contains(d.Capabilities, capability)
@@ -175,7 +193,7 @@ type Route struct {
 }
 
 // Parse decodes and validates a snapshot. It refuses policy that this version
-// of the gateway cannot enforce, such as budgets, rather than ignoring it. A
+// of the gateway cannot enforce, such as limits without Redis, rather than ignoring it. A
 // deployment that only this gateway may not call is blocked, not refused.
 func Parse(raw []byte, options Options) (*Snapshot, error) {
 	s := &Snapshot{}
@@ -273,6 +291,9 @@ func (d *Deployment) validate(options Options) error {
 			return fmt.Errorf("provider %q does not offer capability %q", d.Provider, c)
 		}
 	}
+	if p := d.Price; p.Version < 1 || p.InputMicroUSDPerMTok < 0 || p.OutputMicroUSDPerMTok < 0 {
+		return errors.New("price has a negative number or no version")
+	}
 	u, err := url.Parse(d.BaseURL)
 	if err != nil || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
 		return errors.New("base_url must be only a scheme and host")
@@ -342,10 +363,10 @@ func (s *Snapshot) validateLimit(l *Limit) error {
 	if !known {
 		return errors.New("its scope or id is unknown")
 	}
-	if l.MonthlyBudgetMicroUSD != nil {
-		return errors.New("budgets are not enforced by this version of the gateway")
-	}
 	const most = 1e9 // keeps the counters inside the whole numbers of the scripts
+	if b := l.MonthlyBudgetMicroUSD; b != nil && (*b < 0 || *b > MostMicroUSD) {
+		return errors.New("the budget is out of range")
+	}
 	for _, value := range []*int64{l.RPM, l.Burst, l.TPM, l.Concurrency} {
 		if value != nil && (*value < 0 || *value > most) {
 			return errors.New("a value is out of range")

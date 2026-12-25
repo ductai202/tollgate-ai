@@ -317,6 +317,10 @@ admitSource string
 
 `redis.NewScript(...).Run` sends only the hash of the script, and the whole text only if Redis does not know it yet. StackExchange.Redis does the same in `ScriptEvaluate`.
 
+The scripts share a function in `month.lua`. Go joins the texts with `monthSource + admitSource`, because Redis runs one text at a time.
+
+**Large numbers for money.** `Price.Cost` in [`policy.go`](../../gateway/internal/policy/policy.go) multiplies with `big.Int`, Go's `BigInteger`, because tokens times price can pass 64 bits. Go has no operators for it: `new(big.Int).Mul(a, b)` is `a * b`, and the method changes its receiver and returns it, so calls can be chained.
+
 **A nullable number is a pointer.** Go has no `long?`. In `policy.Limit`, `RPM *int64` is `nil` for "no limit" and points to `0` for "blocked". Read it with `*l.RPM`, after a check for `nil`. The tests write `new(int64(7))`, which gives a pointer to 7.
 
 **An interface at the place of use.** `server` defines `Gate` with the two methods it needs. `admission.Redis` never mentions it, and still fits. The tests put a `scriptedGate` there. In C#, `RedisGate` would have to say `: IGate`.

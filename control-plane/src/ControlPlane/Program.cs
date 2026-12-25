@@ -16,6 +16,7 @@ using Tollgate.ControlPlane.Revocation;
 using Tollgate.ControlPlane.Routing;
 using Tollgate.ControlPlane.Snapshots;
 using Tollgate.ControlPlane.Tenants;
+using Tollgate.ControlPlane.Usage;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -63,6 +64,7 @@ builder.Services.AddScoped<AuditLog>();
 builder.Services.AddScoped<TenantTransaction>();
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddHostedService<RevocationRelay>();
+builder.Services.AddHostedService<UsageRecorder>();
 builder.Services.AddProblemDetails();
 builder.Services.AddOpenApi(PublishedContract.Configure);
 builder.Services.Configure<RouteHandlerOptions>(routes => routes.ThrowOnBadRequest = false);
@@ -100,6 +102,7 @@ admin.MapKeys();
 admin.MapLimits();
 admin.MapRouting();
 admin.MapAudit();
+admin.MapUsage();
 
 app.Run();
 

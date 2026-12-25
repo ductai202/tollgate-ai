@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -70,7 +71,7 @@ func (s *Server) chat(ex *exchange) {
 	}
 	ex.w.Header().Set("X-Tollgate-Max-Output-Tokens", strconv.FormatInt(request.MaxOutput(limit), 10))
 
-	if apiErr := ex.admit(key, admission.Estimate(len(call.Body), request.MaxOutput(limit))); apiErr != nil {
+	if apiErr := ex.admit(key, admission.EstimateInput(call.Body), request.MaxOutput(limit)); apiErr != nil {
 		ex.fail(outcomeRejected, apiErr)
 		return
 	}
@@ -127,6 +128,14 @@ func (ex *exchange) resolve(key *policy.Key, request *api.ChatRequest) (policy.R
 		if !route.Deployment.Supports(need.Capability) {
 			return policy.Route{}, api.Incapable(need.Param)
 		}
+	}
+	// The client chooses how much is reserved, and pays all of it if the outcome stays unknown.
+	if most := route.Deployment.ContextTokens; request.MaxOutput(0) > most {
+		param := "max_completion_tokens"
+		if request.MaxTokens != nil {
+			param = "max_tokens"
+		}
+		return policy.Route{}, api.Invalid(param, fmt.Sprintf("The value must be at most %d for this model.", most))
 	}
 	return route, nil
 }
@@ -225,12 +234,12 @@ type received struct {
 	// refused is set when the provider answered with an error status.
 	refused *api.Error
 	status  int
-	sent    bool
 }
 
 // receive runs the provider side of a stream. It hands over one event at a time,
-// so a slow client slows down reading from the provider.
-func (ex *exchange) receive(ctx context.Context, cancel context.CancelCauseFunc, adapter provider.Adapter, call *provider.Call, out chan<- received) {
+// so a slow client slows down reading from the provider. It sets unexecuted before
+// it hands over anything, because the handover itself can be interrupted.
+func (ex *exchange) receive(ctx context.Context, cancel context.CancelCauseFunc, adapter provider.Adapter, call *provider.Call, unexecuted *bool, out chan<- received) {
 	defer close(out)
 	give := func(item received) bool {
 		select {
@@ -248,26 +257,28 @@ func (ex *exchange) receive(ctx context.Context, cancel context.CancelCauseFunc,
 	resp, sent, err := ex.server.send(ctx, ex.route.Deployment, adapter, call, ex.credential)
 	dog.stop()
 	if err != nil {
-		give(received{err: err, sent: sent})
+		*unexecuted = !sent
+		give(received{err: err})
 		return
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
+		*unexecuted = refusedBeforeWork(resp.StatusCode)
 		give(received{status: resp.StatusCode, refused: refusal(resp, adapter)})
 		return
 	}
 	events := sse.NewReader(dog.reader(resp.Body), config.MaxEventBytes)
 	for {
 		event, err := events.Next()
-		if !give(received{event: event, err: err, status: resp.StatusCode, sent: true}) || err != nil {
+		if !give(received{event: event, err: err, status: resp.StatusCode}) || err != nil {
 			return
 		}
 	}
 }
 
 func (ex *exchange) relayStream(ctx context.Context, cancel context.CancelCauseFunc, adapter provider.Adapter, call *provider.Call, includeUsage bool) {
-	items := make(chan received)
-	go ex.receive(ctx, cancel, adapter, call, items)
+	items, unexecuted := make(chan received), false
+	go ex.receive(ctx, cancel, adapter, call, &unexecuted, items)
 	defer func() {
 		cancel(nil)
 		for range items { //nolint:revive // wait for the receiver to exit
@@ -278,6 +289,8 @@ func (ex *exchange) relayStream(ctx context.Context, cancel context.CancelCauseF
 	silence := time.NewTimer(interval)
 	defer silence.Stop()
 	stream, started := adapter.NewStream(), false
+	var latest *api.Usage // some providers count up during the answer, so it is final only at the end
+	finished := false
 	for {
 		var item received
 		var open bool
@@ -296,14 +309,14 @@ func (ex *exchange) relayStream(ctx context.Context, cancel context.CancelCauseF
 		}
 		switch {
 		case !open:
-			ex.abort(ctx, context.Cause(ctx), true, started)
+			ex.abort(ctx, context.Cause(ctx), !unexecuted, started)
 			return
 		case item.refused != nil:
-			ex.unexecuted = refusedBeforeWork(item.status)
+			ex.unexecuted = unexecuted
 			ex.fail(outcomeProviderError, item.refused)
 			return
 		case item.err != nil:
-			ex.abort(ctx, item.err, item.sent, started)
+			ex.abort(ctx, item.err, !unexecuted, started)
 			return
 		}
 
@@ -314,7 +327,13 @@ func (ex *exchange) relayStream(ctx context.Context, cancel context.CancelCauseF
 		}
 		for _, chunk := range chunks {
 			if chunk.Usage != nil {
-				ex.usage = chunk.Usage
+				latest = chunk.Usage
+			}
+			for _, choice := range chunk.Choices {
+				finished = finished || choice.FinishReason != nil
+			}
+			if finished {
+				ex.usage = latest
 			}
 			if !includeUsage {
 				chunk.Usage = nil
@@ -336,7 +355,7 @@ func (ex *exchange) relayStream(ctx context.Context, cancel context.CancelCauseF
 			silence.Reset(interval)
 		}
 		if done {
-			ex.outcome = outcomeCompleted
+			ex.outcome, ex.usage = outcomeCompleted, latest
 			if err := ex.sendEvent("data: [DONE]\n\n"); err != nil {
 				ex.outcome = ex.writeFailure(err)
 			}

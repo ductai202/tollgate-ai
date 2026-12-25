@@ -13,13 +13,16 @@ namespace Tollgate.ControlPlane.Tests;
 /// <summary>The second layer of INV-01. These tests skip the API and talk to PostgreSQL as the application's role.</summary>
 public sealed class DatabaseTests(PostgresServer server)
 {
-    private static readonly string[] TenantTables = ["api_keys", "audit_events", "limits", "memberships", "projects"];
+    private static readonly string[] TenantTables = ["api_keys", "audit_events", "limits", "memberships", "projects", "usage_entries"];
 
-    private async Task<World> LimitedWorld()
+    /// <summary>A world with a row in every table.</summary>
+    private async Task<World> FullWorld()
     {
         var world = await World.CreateAsync(server.Api);
         var limited = await server.Api.As(world.Admin).SendAsync("PUT", world.ProjectPath + "/limits", new { rpm = 10 }, "\"0\"");
         Assert.Equal(HttpStatusCode.OK, limited.Status);
+        await Ledger.AddAsync(server.AdminConnection, world.Tenant, World.Unique("req"), 5);
+        await Sql.RunAsync(server.AdminConnection, $"INSERT INTO usage_rejects (stream_id, fields, reason, recorded_at) VALUES ('{World.Unique("1")}', '[]', 'x', now())");
         return world;
     }
 
@@ -76,7 +79,7 @@ public sealed class DatabaseTests(PostgresServer server)
     [Fact]
     public async Task Without_a_tenant_there_are_no_rows()
     {
-        await LimitedWorld();
+        await FullWorld();
         foreach (var table in TenantTables.Append("tenants"))
         {
             Assert.Equal(0, await AsApp(null, c => Count(c, table)));
@@ -87,7 +90,7 @@ public sealed class DatabaseTests(PostgresServer server)
     [Fact]
     public async Task A_query_without_a_filter_sees_only_its_tenant()
     {
-        World a = await LimitedWorld(), b = await LimitedWorld();
+        World a = await FullWorld(), b = await FullWorld();
         foreach (var table in TenantTables)
         {
             Assert.True(await AsApp(a.Tenant, c => Count(c, table)) > 0);
@@ -159,7 +162,46 @@ public sealed class DatabaseTests(PostgresServer server)
         Assert.Equal("30s", (await db.Database.SqlQuery<string>($"SELECT current_setting('idle_in_transaction_session_timeout') AS \"Value\"").ToListAsync()).Single());
     }
 
+    [Fact]
+    public async Task Only_the_recorder_adds_to_the_ledger_or_sees_rejects()
+    {
+        World a = await FullWorld(), b = await FullWorld();
+        string Entry(string tenant) => Ledger.Insert(
+            $"VALUES ('{tenant}', 'p', 'k', '{World.Unique("req")}', 1, 'settlement', 0, 'estimated', 'completed', 'a', 'd', 1, 1, 0, 0, 0, 0, 0, '202612', now(), now())");
+        string Reject() => $"INSERT INTO usage_rejects (stream_id, fields, reason, recorded_at) VALUES ('{World.Unique("1")}', '[]', 'x', now())";
+        const string others = "SELECT set_config('app.platform', 'on', true), set_config('app.compiler', 'on', true), set_config('app.relay', 'on', true)";
+        await AsApp(a.Tenant, async c =>
+        {
+            await Execute(c, others);
+            Assert.Equal(0, await Count(c, "usage_rejects"));
+            Assert.Equal(1, await Count(c, "usage_entries"));
+            return 0;
+        });
+        foreach (var sql in new[] { Entry(a.Tenant), Entry(b.Tenant), Reject() })
+        {
+            var error = await Assert.ThrowsAsync<PostgresException>(() => AsApp(a.Tenant, async c => await Execute(c, others) + await Execute(c, sql)));
+            Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, error.SqlState);
+        }
+
+        await using var db = NewDb();
+        await using var transaction = await db.Database.BeginTransactionAsync();
+        await db.UseLedgerAsync(CancellationToken.None);
+        Assert.Equal(2, await db.UsageEntries.IgnoreQueryFilters().CountAsync(e => e.TenantId == a.Tenant || e.TenantId == b.Tenant));
+        Assert.True(await db.UsageRejects.AnyAsync());
+        Assert.Equal(1, await db.Database.ExecuteSqlRawAsync(Entry(b.Tenant)));
+        Assert.Equal(1, await db.Database.ExecuteSqlRawAsync(Reject()));
+        Assert.Equal(0, await db.Tenants.CountAsync());
+        // If the recorder's machine disappears, its lock must not stay.
+        Assert.Equal("30s", (await db.Database.SqlQuery<string>($"SELECT current_setting('idle_in_transaction_session_timeout') AS \"Value\"").ToListAsync()).Single());
+    }
+
     [Theory]
+    [InlineData("UPDATE usage_entries SET cost_micro_usd = 0")]
+    [InlineData("DELETE FROM usage_entries")]
+    [InlineData("TRUNCATE usage_entries")]
+    [InlineData("UPDATE usage_rejects SET reason = ''")]
+    [InlineData("DELETE FROM usage_rejects")]
+    [InlineData("TRUNCATE usage_rejects")]
     [InlineData("INSERT INTO outbox (topic, payload, created_at, sent_at) VALUES ('revoked', '{}', now(), now())")]
     [InlineData("UPDATE outbox SET payload = '{}'")]
     [InlineData("DELETE FROM limits")]
@@ -261,6 +303,39 @@ public sealed class DatabaseTests(PostgresServer server)
     {
         await using var db = NewDb();
         await Assert.ThrowsAsync<InvalidOperationException>(() => db.UseTenantAsync("ten_x", CancellationToken.None));
+    }
+
+    [Theory]
+    [InlineData("settlement", 0, 0, true)]
+    [InlineData("settlement", -1, 0, false)]
+    [InlineData("settlement", 0, -1, false)]
+    [InlineData("uncertain_hold", 0, -1, false)]
+    [InlineData("adjustment", -1, -1, true)]
+    [InlineData("refund", 1, 1, false)]
+    public async Task Only_an_adjustment_may_hold_less_than_nothing(string kind, long tokens, long cost, bool allowed)
+    {
+        Task Add() => Ledger.AddAsync(server.AdminConnection, "t_amounts", World.Unique("req"), cost, kind, input: tokens);
+        if (allowed)
+        {
+            await Add();
+            return;
+        }
+        Assert.Equal(PostgresErrorCodes.CheckViolation, (await Assert.ThrowsAsync<PostgresException>(Add)).SqlState);
+    }
+
+    [Fact]
+    public async Task Each_correction_of_an_attempt_has_its_own_number()
+    {
+        var request = World.Unique("req");
+        Task Add(string kind, int sequence) => Ledger.AddAsync(server.AdminConnection, "t_corrected", request, 1, kind, sequence: sequence);
+        await Add("settlement", 0);
+        await Add("adjustment", 1);
+        await Add("adjustment", 2);
+        foreach (var (kind, sequence) in new[] { ("adjustment", 2), ("settlement", 1), ("uncertain_hold", 0) })
+        {
+            var error = await Assert.ThrowsAsync<PostgresException>(() => Add(kind, sequence));
+            Assert.Equal(PostgresErrorCodes.UniqueViolation, error.SqlState);
+        }
     }
 
     private ControlPlaneDb NewDb() => new(new DbContextOptionsBuilder<ControlPlaneDb>().UseNpgsql(server.AppConnection).Options);
