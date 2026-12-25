@@ -276,6 +276,7 @@ components:
                 - not_found
                 - request_timeout
                 - request_too_large
+                - policy_expired
                 - provider_error
                 - provider_outcome_unknown
                 - stream_interrupted

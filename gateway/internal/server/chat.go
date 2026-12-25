@@ -38,7 +38,7 @@ func (s *Server) chat(ex *exchange) {
 		return
 	}
 	ex.stream = request.Stream
-	route, apiErr := s.route(key, request)
+	route, apiErr := ex.resolve(key, request)
 	if apiErr != nil {
 		ex.fail(outcomeRejected, apiErr)
 		return
@@ -50,6 +50,19 @@ func (s *Server) chat(ex *exchange) {
 	if apiErr != nil {
 		ex.fail(outcomeRejected, apiErr)
 		return
+	}
+	if route.Deployment.Blocked != "" {
+		ex.detail = route.Deployment.Blocked
+		ex.fail(outcomeRejected, errSwitchedOff())
+		return
+	}
+	if route.Deployment.NeedsCredential() {
+		var err error
+		if ex.credential, err = s.credentials(route.Deployment.CredentialRef); err != nil {
+			ex.detail = err.Error()
+			ex.fail(outcomeRejected, errSwitchedOff())
+			return
+		}
 	}
 	if call.Warning != "" {
 		ex.w.Header().Set("X-Tollgate-Warning", call.Warning)
@@ -95,8 +108,8 @@ func (ex *exchange) readBody() ([]byte, *api.Error) {
 	return body, nil
 }
 
-func (s *Server) route(key *policy.Key, request *api.ChatRequest) (policy.Route, *api.Error) {
-	route, err := s.snapshot.Resolve(key, request.Model)
+func (ex *exchange) resolve(key *policy.Key, request *api.ChatRequest) (policy.Route, *api.Error) {
+	route, err := ex.snapshot.Resolve(key, request.Model)
 	switch {
 	case errors.Is(err, policy.ErrRegionNotAllowed):
 		return policy.Route{}, errRegion()
@@ -165,7 +178,7 @@ func refusal(resp *http.Response, adapter provider.Adapter) *api.Error {
 }
 
 func (ex *exchange) relay(ctx context.Context, adapter provider.Adapter, call *provider.Call) {
-	resp, sent, err := ex.server.send(ctx, ex.route.Deployment, adapter, call)
+	resp, sent, err := ex.server.send(ctx, ex.route.Deployment, adapter, call, ex.credential)
 	if err != nil {
 		ex.abort(ctx, err, sent, false)
 		return
@@ -223,7 +236,7 @@ func (ex *exchange) receive(ctx context.Context, cancel context.CancelCauseFunc,
 	defer dog.stop()
 
 	dog.start()
-	resp, sent, err := ex.server.send(ctx, ex.route.Deployment, adapter, call)
+	resp, sent, err := ex.server.send(ctx, ex.route.Deployment, adapter, call, ex.credential)
 	dog.stop()
 	if err != nil {
 		give(received{err: err, sent: sent})

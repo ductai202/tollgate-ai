@@ -40,13 +40,20 @@ All options are listed in [`internal/fakeprovider/provider.go`](internal/fakepro
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `TOLLGATE_SNAPSHOT_FILE` | Required | Policy snapshot. An invalid one stops startup |
+| `TOLLGATE_CONTROL_PLANE_URL` | None | Where to get policy, only scheme and host. Set this or `TOLLGATE_SNAPSHOT_FILE` |
+| `TOLLGATE_CONTROL_PLANE_TOKEN_FILE` | None | File with the service token. Required with the URL. Read for each poll |
+| `TOLLGATE_ALLOW_INSECURE_CONTROL_PLANE` | `false` | Allows HTTP to the control plane. Only for a private network |
+| `TOLLGATE_SNAPSHOT_FILE` | None | Policy from one file, for development. An invalid one stops startup |
 | `TOLLGATE_PROVIDER_HOSTS` | None | Hosts the gateway may call, separated by commas |
 | `TOLLGATE_ALLOW_INSECURE_FAKE` | `false` | Allows HTTP to the fake provider |
-| `TOLLGATE_CREDENTIALS_DIR` | None | Directory with one file per `credential_ref`. Required for a real provider. Read at startup, so a change needs a restart |
+| `TOLLGATE_CREDENTIALS_DIR` | None | Directory with one file per `credential_ref`. Required for a real provider. Read for each call, so a secret can be added or replaced at any time |
 | `TOLLGATE_LISTEN` | `:8080` | Public API |
-| `TOLLGATE_OPS_LISTEN` | `:8081` | `/livez` and `/readyz`. Keep it internal |
+| `TOLLGATE_OPS_LISTEN` | `:8081` | `/livez`, `/readyz`, and `/policy`. Keep it internal |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | None | Turns on trace export over OTLP/HTTP |
+
+## Which policy is in force?
+
+`GET /policy` on the internal port shows the version, its age, why the last update failed, and each model that this gateway cannot call. The client of such a model only sees `503 no_healthy_deployment`. See the [review guide](../docs/guides/phase-4c-review.md) for the rules.
 
 ## Test
 
@@ -97,7 +104,8 @@ New to Go? [Reading the gateway code as a C# developer](../docs/guides/go-for-cs
 | --- | --- |
 | `internal/server` | Request lifecycle, streaming, cancellation, shutdown |
 | `internal/api` | Public request, response, and error formats |
-| `internal/policy` | Snapshot validation, authentication, alias resolution |
+| `internal/policy` | Snapshot validation, authentication, alias resolution, freshness |
+| `internal/distribution` | Getting snapshots from the control plane |
 | `internal/provider` | Translation to and from each provider's format |
 | `internal/sse` | Bounded event-stream reader |
 | `internal/fakeprovider` | Scripted provider |

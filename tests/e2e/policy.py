@@ -1,0 +1,155 @@
+"""Runs the whole system and follows one key from its creation to its revocation.
+
+Usage: python tests/e2e/policy.py [--keep]. Needs only Docker and Python.
+"""
+
+import base64, hashlib, hmac, json, os, pathlib, secrets, subprocess, sys, tempfile, time
+import urllib.error, urllib.request
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+ADMIN, GATEWAY, OPS = "http://127.0.0.1:18090/admin/v1", "http://127.0.0.1:18080/v1", "http://127.0.0.1:18081"
+SIGNING_KEY = secrets.token_bytes(64)
+
+
+def part(data):
+    raw = data if isinstance(data, bytes) else json.dumps(data).encode()
+    return base64.urlsafe_b64encode(raw).rstrip(b"=")
+
+
+def admin_token():
+    claims = {"iss": "dotnet-user-jwts", "aud": "tollgate-admin", "sub": "platform-admin", "exp": int(time.time()) + 900}
+    text = part({"alg": "HS256", "typ": "JWT"}) + b"." + part(claims)
+    return (text + b"." + part(hmac.new(SIGNING_KEY, text, hashlib.sha256).digest())).decode()
+
+
+def call(method, url, token=None, body=None, etag=None):
+    headers = {"Content-Type": "application/json"}
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    if etag:
+        headers["If-Match"] = etag
+    request = urllib.request.Request(url, None if body is None else json.dumps(body).encode(), headers, method=method)
+    try:
+        with urllib.request.urlopen(request, timeout=10) as answer:
+            status, headers, raw = answer.status, answer.headers, answer.read()
+    except urllib.error.HTTPError as error:
+        status, headers, raw = error.code, error.headers, error.read()
+    except OSError:
+        return 0, {}, None
+    try:
+        return status, headers, json.loads(raw)
+    except ValueError:
+        return status, headers, None
+
+
+def admin(method, path, body=None, etag=None, want=(200, 201)):
+    status, headers, answer = call(method, ADMIN + path, admin_token(), body, etag)
+    assert status in want, f"{method} {path}: {status} {answer}"
+    return answer, headers.get("ETag")
+
+
+def chat(key, model="chat"):
+    return call("POST", GATEWAY + "/chat/completions", key, {"model": model, "messages": [{"role": "user", "content": "hi"}]})
+
+
+def wait(what, check, seconds=30):
+    started = time.time()
+    while not check():
+        assert time.time() - started < seconds, f"timeout: {what}"
+        time.sleep(0.25)
+    print(f"ok   {what} ({time.time() - started:.1f} s)")
+
+
+def edit(path, body):
+    _, etag = admin("GET", path)
+    admin("PATCH", path, body, etag)
+
+
+def publish(*models):
+    deployments = [{
+        "id": f"d_{name}", "provider": provider, "region": "eu", "base_url": address, "upstream_model": "fake-1", "credential_ref": "none",
+        "retention": "zero", "context_tokens": 128000, "capabilities": [], "price": {"input_micro_usd_per_mtok": 1, "output_micro_usd_per_mtok": 1},
+    } for name, provider, address in models]
+    aliases = [{"name": name, "strategy": "static", "default_max_output_tokens": 100, "retry_uncertain": False,
+                "deployments": [{"id": f"d_{name}", "priority": 1}]} for name, _, _ in models]
+    _, etag = admin("GET", "/routing/draft")
+    admin("PUT", "/routing/draft", {"deployments": deployments, "aliases": aliases}, etag)
+    changes, etag = admin("GET", "/routing/draft/changes")
+    return admin("POST", "/routing/draft/publish", {"current_version": changes["current_version"]}, etag)[0]["version"]
+
+
+def policy():
+    return call("GET", OPS + "/policy")[2] or {}
+
+
+def scenario(compose, private):
+    wait("the control plane answers", lambda: call("GET", ADMIN + "/tenants", admin_token())[0] == 200, 60)
+    wait("the gateway is ready", lambda: call("GET", OPS + "/readyz")[0] == 200)
+
+    # The test server of ASP.NET Core does not apply these limits. Kestrel does.
+    for path, size, want in (("/routing/draft", 1_100_000, 413), ("/routing/draft", 900_000, 400), ("/tenants", 70_000, 413)):
+        body = {"name": "x" * size}
+        assert call("PUT" if "draft" in path else "POST", ADMIN + path, admin_token(), body)[0] == want, (path, size)
+    print("ok   requests that are too large are refused")
+
+    fake = ("chat", "fake", "http://127.0.0.1:9090")
+    first = publish(fake)
+    tenant = "/tenants/" + admin("POST", "/tenants", {"name": "Acme", "allowed_regions": ["eu"], "allowed_retention": ["zero"]})[0]["id"]
+    edit(tenant, {"allowed_aliases": ["chat"]})
+    project = tenant + "/projects/" + admin("POST", tenant + "/projects", {"name": "App"})[0]["id"]
+    issued, _ = admin("POST", project + "/keys", {"name": "backend", "aliases": ["chat"]})
+    key = issued["token"]
+    wait("a new key calls a model", lambda: chat(key)[0] == 200)
+
+    second = publish(fake, ("elsewhere", "openai", "https://not-allowed.example"))
+    edit(tenant, {"allowed_aliases": ["chat", "elsewhere"]})
+    [listed] = admin("GET", project + "/keys")[0]["items"]
+    admin("PATCH", f"{project}/keys/{issued['id']}", {"aliases": ["chat", "elsewhere"]}, listed["etag"])
+    wait("a model on a host that is not allowed is switched off", lambda: chat(key, "elsewhere")[0] == 503)
+    assert chat(key)[0] == 200 and [u["deployment"] for u in policy()["unusable"]] == ["d_elsewhere"], policy()
+
+    third = admin("POST", f"/routing/versions/{first}/rollback", {"current_version": second})[0]["version"]
+    wait("a rollback removes the model", lambda: chat(key, "elsewhere")[0] == 403)
+    assert third > second and policy()["unusable"] == []
+
+    compose("stop", "control-plane")
+    wait("without the control plane, policy becomes stale", lambda: policy().get("freshness") == "stale", 60)
+    assert chat(key)[0] == 200 and call("GET", OPS + "/readyz")[0] == 200 and policy()["problem"]
+    compose("start", "control-plane")
+    wait("policy is fresh again", lambda: policy().get("freshness") == "fresh")
+
+    admin("POST", f"{project}/keys/{issued['id']}/revoke")
+    wait("a revoked key stops working", lambda: chat(key)[0] == 401)
+
+    logs = compose("logs", "--no-color", capture=True)
+    secret = key.rsplit("_", 1)[1]
+    private += [secret, hashlib.sha256(secret.encode()).hexdigest(), "eyJ"]  # every signed token starts with eyJ
+    assert not any(value in logs for value in private), "a secret is in a log"
+
+
+def main():
+    with tempfile.TemporaryDirectory() as folder:
+        token = pathlib.Path(folder) / "gateway-token"
+        token.write_text(secrets.token_hex(32))
+        token.chmod(0o644)  # the container's user must read it
+        env = dict(os.environ, TOLLGATE_OWNER_PASSWORD=secrets.token_hex(16), TOLLGATE_APP_PASSWORD=secrets.token_hex(16),
+                   TOLLGATE_SIGNING_KEY=base64.b64encode(SIGNING_KEY).decode(), TOLLGATE_TOKEN_FILE=str(token))
+
+        def compose(*arguments, capture=False):
+            command = ["docker", "compose", "-f", str(ROOT / "deploy/compose/full.yaml"), *arguments]
+            return subprocess.run(command, env=env, check=True, text=True, encoding="utf-8", stdout=subprocess.PIPE if capture else None).stdout
+
+        try:
+            compose("up", "--build", "--detach", "--quiet-pull")
+            scenario(compose, [token.read_text(), env["TOLLGATE_OWNER_PASSWORD"], env["TOLLGATE_APP_PASSWORD"], env["TOLLGATE_SIGNING_KEY"]])
+            print("policy test passed")
+        except BaseException:
+            compose("logs", "--no-color", "--tail", "40")
+            raise
+        finally:
+            if "--keep" not in sys.argv:
+                compose("down", "--volumes", "--timeout", "5")
+
+
+if __name__ == "__main__":
+    main()

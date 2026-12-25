@@ -1,8 +1,8 @@
 # Control plane
 
-C#/.NET service for administrators. It manages tenants, members, projects, API keys, the routing to models with its versions, and the audit log. Delivery to the gateway comes in Phase 4c, so **a key issued here cannot call a model yet**.
+C#/.NET service for administrators. It manages tenants, members, projects, API keys, the routing to models with its versions, and the audit log. Gateways fetch the result from `/internal/v1/snapshot`.
 
-[Design](../docs/architecture/control-plane.md) · [API contract](../contracts/openapi/admin.v1.json) · Review guides: [4a](../docs/guides/phase-4a-review.md), [4b](../docs/guides/phase-4b-review.md)
+[Design](../docs/architecture/control-plane.md) · [API contract](../contracts/openapi/admin.v1.json) · Review guides: [4a](../docs/guides/phase-4a-review.md), [4b](../docs/guides/phase-4b-review.md), [4c](../docs/guides/phase-4c-review.md)
 
 ## Run it on your machine
 
@@ -46,6 +46,16 @@ You need the .NET SDK 10.0.405 or a later patch, and Docker.
 4. Send `POST /admin/v1/routing/draft/publish` with `{"current_version": <that version>}` and the draft's `ETag` in `If-Match`. Before the first publish, the version is `null`.
 
 Then allow the aliases for a tenant, and for its keys. `POST /admin/v1/routing/versions/{version}/rollback` puts an old version in force again.
+
+## Connect a gateway
+
+1. Write a random token of at least 32 characters to a file, for example with `openssl rand -hex 32`. Never commit it.
+2. Give its path to the control plane as `Gateway:TokenFile`. Without it, no gateway gets policy. Outside Development it is required.
+3. Give the gateway the same token, see its [README](../gateway/README.md#configuration).
+
+To replace a token, add the new one as a second line, change all gateways, then remove the old line. Do not expose `/internal` to the internet.
+
+To run the whole system once, with a fake provider and an automatic test, use `python tests/e2e/policy.py` from the repository root.
 
 ## Tests
 

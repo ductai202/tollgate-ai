@@ -53,7 +53,7 @@ func TestLive(t *testing.T) {
 	h := start(t, options{provider: proxy, speaks: name, snapshot: func(s string) string {
 		return strings.Replace(s, `"fake-1"`, `"`+model+`"`, 1)
 	}})
-	h.server.credentials["provider-key"] = key
+	h.server.credentials = func(string) (string, error) { return key, nil }
 
 	const limit = `"max_completion_tokens":600,`
 	reachable := t.Run("complete", func(t *testing.T) {
