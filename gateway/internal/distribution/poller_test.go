@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -23,6 +24,7 @@ import (
 
 // controlPlane answers the poller without a network, so the tests can use a fake clock.
 type controlPlane struct {
+	mu         sync.Mutex // the poller reads while a test changes the answer
 	body, etag string
 	status     int
 	down       bool
@@ -31,8 +33,10 @@ type controlPlane struct {
 }
 
 func (c *controlPlane) RoundTrip(r *http.Request) (*http.Response, error) {
-	c.requests = append(c.requests, r)
 	time.Sleep(c.delay)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.requests = append(c.requests, r)
 	if c.down {
 		return nil, errors.New("connection refused")
 	}
@@ -44,6 +48,12 @@ func (c *controlPlane) RoundTrip(r *http.Request) (*http.Response, error) {
 		resp.StatusCode, resp.Body = http.StatusNotModified, http.NoBody
 	}
 	return resp, nil
+}
+
+func (c *controlPlane) change(change func()) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	change()
 }
 
 type fixture struct {
@@ -119,7 +129,7 @@ func TestFreshnessDuringAnOutage(t *testing.T) {
 		after(time.Hour) // "not modified" answers keep it fresh
 		f.expect(t, 1, policy.Fresh)
 
-		f.down = true
+		f.change(func() { f.down = true })
 		after(20 * time.Second)
 		f.expect(t, 1, policy.Fresh)
 		after(20 * time.Second)
@@ -129,7 +139,7 @@ func TestFreshnessDuringAnOutage(t *testing.T) {
 		after(time.Minute)
 		f.expect(t, 1, policy.Expired)
 
-		f.down = false
+		f.change(func() { f.down = false })
 		after(7 * time.Second)
 		f.expect(t, 1, policy.Fresh)
 		for _, want := range []string{"freshness=stale", "freshness=expired", "connection refused"} {
@@ -307,10 +317,10 @@ func TestRefusedUpdatesLetThePolicyExpire(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := setup(t)
 		f.run(t)
-		f.body, f.etag = "{}", `"2"`
+		f.change(func() { f.body, f.etag = "{}", `"2"` })
 		after(policy.ServeFor + time.Minute)
 		f.expect(t, 1, policy.Expired)
-		f.publish(t, 2)
+		f.change(func() { f.publish(t, 2) })
 		after(7 * time.Second)
 		f.expect(t, 2, policy.Fresh)
 	})

@@ -12,11 +12,12 @@ These are local runs with the scripted fake provider. No real provider was calle
 | --- | --- | --- |
 | Control-plane tests, with a real PostgreSQL | `dotnet test` in `control-plane/` | 212 of 212 pass |
 | Gateway tests, Windows, without the race detector | `go test ./...` in `gateway/` | Pass |
-| Go lint, before the review fixes | `golangci-lint run`, v2.16.0 | 0 issues |
+| Gateway tests, Linux container, with the race detector | `go test -race ./...` | Pass, after one fix below |
+| Go lint | `golangci-lint run`, v2.16.0 | 0 issues |
 | Whole system in containers | `python tests/e2e/policy.py` | Pass |
 | Deliberate breakage, new or changed cases only | `python tests/mutation/run.py <names>` | All caught |
 
-The race detector and the full list of breakages run in CI.
+The full list of breakages runs in CI.
 
 ## Acceptance criteria
 
@@ -34,6 +35,7 @@ In the whole-system run, a new key worked after 3.1 s and a revoked key stopped 
 
 - A review found no critical problem, but two important defects. With HTTP/2, one silent connection could block every poll until the policy expired. Time while a machine sleeps did not count towards the age of the policy. Both are fixed.
 - The review also showed five safeguards that no test protected. Each now has a test and a deliberate breakage, except the sleeping machine.
+- The first CI run failed: the race detector found that a test changed its fake control plane while the poller read it. Only the test was wrong. It now uses a lock.
 
 ## Limits of this evidence
 
