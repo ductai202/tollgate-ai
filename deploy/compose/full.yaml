@@ -1,6 +1,6 @@
 # The whole system with the scripted fake provider, for tests/e2e/policy.py. The
 # script creates the passwords and tokens. Development only: administrators sign in
-# with locally signed tokens, and policy travels over plain HTTP between containers.
+# with locally signed tokens, and containers talk to each other without TLS.
 name: tollgate-full
 x-hardened: &hardened
   read_only: true
@@ -21,6 +21,19 @@ services:
       interval: 2s
       retries: 30
 
+  # Without a volume: a restart empties it, which the test wants to see.
+  redis:
+    <<: *hardened
+    image: redis:8-alpine
+    user: redis
+    command: [sh, -c, 'exec redis-server --save "" --dir /tmp --requirepass "$$(cat /run/secrets/redis-password)"']
+    tmpfs: [/tmp]
+    secrets: [redis-password]
+    healthcheck:
+      test: [CMD-SHELL, 'REDISCLI_AUTH="$$(cat /run/secrets/redis-password)" redis-cli ping | grep -q PONG']
+      interval: 2s
+      retries: 30
+
   migrate:
     <<: *hardened
     build: { context: ../../control-plane }
@@ -38,12 +51,13 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: Development
       ConnectionStrings__ControlPlane: Host=postgres;Database=tollgate;Username=tollgate_app;Password=${TOLLGATE_APP_PASSWORD}
+      ConnectionStrings__Redis: redis:6379,password=${TOLLGATE_REDIS_PASSWORD:?run tests/e2e/policy.py}
       Authentication__Schemes__Bearer__SigningKeys__0__Issuer: dotnet-user-jwts
       Authentication__Schemes__Bearer__SigningKeys__0__Value: ${TOLLGATE_SIGNING_KEY:?run tests/e2e/policy.py}
       Gateway__TokenFile: /run/secrets/gateway-token
     secrets: [gateway-token]
     ports: ["127.0.0.1:18090:8080"]
-    depends_on: { migrate: { condition: service_completed_successfully } }
+    depends_on: { migrate: { condition: service_completed_successfully }, redis: { condition: service_healthy } }
 
   gateway:
     <<: *hardened
@@ -53,9 +67,12 @@ services:
       TOLLGATE_CONTROL_PLANE_URL: http://control-plane:8080
       TOLLGATE_CONTROL_PLANE_TOKEN_FILE: /run/secrets/gateway-token
       TOLLGATE_ALLOW_INSECURE_CONTROL_PLANE: "true"
+      TOLLGATE_REDIS_URL: redis://redis:6379
+      TOLLGATE_REDIS_PASSWORD_FILE: /run/secrets/redis-password
+      TOLLGATE_ALLOW_INSECURE_REDIS: "true"
       TOLLGATE_PROVIDER_HOSTS: 127.0.0.1:9090
       TOLLGATE_ALLOW_INSECURE_FAKE: "true"
-    secrets: [gateway-token]
+    secrets: [gateway-token, redis-password]
     ports: ["127.0.0.1:18080:8080", "127.0.0.1:18081:8081"]
 
   fake-provider:
@@ -66,3 +83,5 @@ services:
 secrets:
   gateway-token:
     file: ${TOLLGATE_TOKEN_FILE:?run tests/e2e/policy.py}
+  redis-password:
+    file: ${TOLLGATE_REDIS_PASSWORD_FILE:?run tests/e2e/policy.py}

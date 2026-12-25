@@ -32,6 +32,12 @@ public sealed class AccessTests(PostgresServer server)
         [$"POST {K}/rotate"] = ("admin", new { }),
         [$"POST {K}/revoke"] = ("admin", null),
         [$"PATCH {K}"] = ("admin", new { aliases = Array.Empty<string>() }),
+        [$"GET {T}/limits"] = ("viewer", null),
+        [$"PUT {T}/limits"] = ("platform", new { rpm = 10 }),
+        [$"GET {P}/limits"] = ("viewer", null),
+        [$"PUT {P}/limits"] = ("admin", new { rpm = 10 }),
+        [$"GET {K}/limits"] = ("viewer", null),
+        [$"PUT {K}/limits"] = ("admin", new { rpm = 10 }),
         [$"GET {T}/audit-events"] = ("admin", null),
         ["GET /audit-events"] = ("platform", null),
         ["GET /routing/draft"] = ("platform", null),
@@ -110,7 +116,7 @@ public sealed class AccessTests(PostgresServer server)
         var body = operation == "POST /tenants"
             ? new { name = World.Unique("Tenant"), allowed_regions = new[] { "eu" }, allowed_retention = new[] { "zero" } }
             : Operations[operation].Body;
-        return await client.SendAsync(method, path, body, method == "PATCH" ? "\"1\"" : null);
+        return await client.SendAsync(method, path, body, method switch { "PATCH" => "\"1\"", "PUT" => "\"0\"", _ => null });
     }
 
     [Fact]
@@ -174,6 +180,8 @@ public sealed class AccessTests(PostgresServer server)
         var path = $"{world.TenantPath}/projects/{second["id"]}/keys/{world.Key}";
         Assert.Equal(HttpStatusCode.NotFound, (await admin.PostAsync(path + "/revoke")).Status);
         Assert.Equal(HttpStatusCode.NotFound, (await admin.PostAsync(path + "/rotate", new { })).Status);
+        Assert.Equal(HttpStatusCode.NotFound, (await admin.GetAsync(path + "/limits")).Status);
+        Assert.Equal(HttpStatusCode.NotFound, (await admin.SendAsync("PUT", path + "/limits", new { rpm = 1 }, "\"0\"")).Status);
     }
 
     [Fact]
@@ -258,10 +266,10 @@ public sealed class AccessTests(PostgresServer server)
     private async Task<List<string>> Rows(World world)
     {
         var rows = await Sql.ReadAsync(server.AdminConnection, $"SELECT row_to_json(t)::text FROM tenants t WHERE id = '{world.Tenant}'");
-        foreach (var table in new[] { "memberships", "projects", "api_keys", "audit_events" })
+        foreach (var table in new[] { "memberships", "projects", "api_keys", "limits", "audit_events" })
         {
             rows.AddRange(await Sql.ReadAsync(server.AdminConnection,
-                $"SELECT row_to_json(t)::text FROM {table} t WHERE tenant_id = '{world.Tenant}' ORDER BY id"));
+                $"SELECT row_to_json(t)::text FROM {table} t WHERE tenant_id = '{world.Tenant}' ORDER BY t::text"));
         }
         return rows;
     }

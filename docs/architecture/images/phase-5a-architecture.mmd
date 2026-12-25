@@ -1,0 +1,21 @@
+flowchart LR
+  admin["Administrator"] -->|"limits, revoke, disable"| api
+  subgraph cp["Control plane (.NET)"]
+    api["LimitEndpoints,<br/>KeyEndpoints and others"]
+    relay["RevocationRelay<br/>one at a time, in order"]
+    compiler["SnapshotCompiler"]
+  end
+  api -->|"one transaction:<br/>change, audit, outbox row"| db[("PostgreSQL")]
+  db --> compiler
+  db -->|"unsent rows"| relay
+  relay -->|"revoked:… markers"| redis[("Redis")]
+  subgraph gw["Every gateway (Go)"]
+    policy["policy.LimitsFor<br/>tenant, project, key"]
+    server["server.chat"] --> gate["admission.Redis"]
+    policy --> server
+  end
+  compiler -->|"snapshot with limits,<br/>every 5 s"| policy
+  gate -->|"admit.lua before the call,<br/>close.lua after it"| redis
+  server -->|"only if admitted"| provider["Provider"]
+  classDef guard fill:#dbeafe,stroke:#1d4ed8,color:#0b1b3f
+  class relay,gate,redis guard

@@ -17,12 +17,8 @@ public sealed class MigrationTests(PostgresServer server)
         await db.GetService<IMigrator>().MigrateAsync(target);
     }
 
-    [Fact]
-    public async Task Data_from_phase_4a_survives_and_old_keys_can_use_no_model()
-    {
-        var owner = await server.CreateDatabaseAsync("upgrade");
-        await MigrateAsync(owner, "Identity");
-        await Sql.RunAsync(owner, $"""
+    private static Task<int> AddOldDataAsync(string owner) =>
+        Sql.RunAsync(owner, $"""
             SELECT set_config('app.tenant_id', 't_old', false);
             INSERT INTO tenants (id, name, status, allowed_regions, allowed_retention, created_at, row_version)
                 VALUES ('t_old', 'Old', 'active', ARRAY['eu'], ARRAY['zero'], now(), 1);
@@ -30,7 +26,44 @@ public sealed class MigrationTests(PostgresServer server)
             INSERT INTO api_keys (id, tenant_id, project_id, name, secret_sha256, created_at, expires_at)
                 VALUES ('k_old', 't_old', 'p_old', 'Old', '{new string('a', 64)}', now(), now() + interval '1 day');
             """);
+
+    [Fact]
+    public async Task Data_from_phase_4_survives_and_nothing_is_limited()
+    {
+        var owner = await server.CreateDatabaseAsync("upgrade_limits");
         await MigrateAsync(owner, "Policy");
+        await AddOldDataAsync(owner);
+        async Task<Snapshot> Compile()
+        {
+            await using var db = Open(owner.Replace("tollgate_owner", "tollgate_app", StringComparison.Ordinal));
+            return SnapshotCompiler.Compile(await SnapshotReader.ReadAsync(db, CancellationToken.None), DateTimeOffset.UtcNow);
+        }
+
+        await MigrateAsync(owner, "Limits");
+        var upgraded = await Compile();
+        Assert.Equal("k_old", Assert.Single(upgraded.Keys).Id);
+        Assert.Empty(upgraded.Limits);
+        await Sql.RunAsync(owner, """
+            SELECT set_config('app.tenant_id', 't_old', false);
+            INSERT INTO limits (tenant_id, scope_type, scope_id, rpm, row_version) VALUES ('t_old', 'tenant', 't_old', 5, 1);
+            """);
+        Assert.Equal(5, Assert.Single((await Compile()).Limits).Rpm);
+
+        await MigrateAsync(owner, "Policy");
+        await MigrateAsync(owner, "Limits");
+        var again = await Compile();
+        Assert.Equal("k_old", Assert.Single(again.Keys).Id);
+        Assert.Empty(again.Limits);
+        Assert.True(again.Version > upgraded.Version); // the limits disappeared, so gateways must notice
+    }
+
+    [Fact]
+    public async Task Data_from_phase_4a_survives_and_old_keys_can_use_no_model()
+    {
+        var owner = await server.CreateDatabaseAsync("upgrade");
+        await MigrateAsync(owner, "Identity");
+        await AddOldDataAsync(owner);
+        await MigrateAsync(owner, "Limits");
 
         await using (var db = Open(owner.Replace("tollgate_owner", "tollgate_app", StringComparison.Ordinal)))
         {
@@ -41,7 +74,7 @@ public sealed class MigrationTests(PostgresServer server)
         }
 
         await MigrateAsync(owner, "Identity");
-        await MigrateAsync(owner, "Policy");
+        await MigrateAsync(owner, "Limits");
         await Sql.RunAsync(owner, """
             SELECT set_config('app.platform', 'on', false);
             INSERT INTO audit_events (id, tenant_id, actor_issuer, actor_subject, action, target, changes, occurred_at)

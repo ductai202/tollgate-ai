@@ -1,10 +1,11 @@
 """Break the gateway on purpose and check that a test notices.
 
 Each mutation replaces one piece of source through `go test -overlay`, so the
-working tree is never modified. Usage: python tests/mutation/run.py [name ...]
+working tree is never modified. Needs the Redis of the gateway README. Usage: python tests/mutation/run.py [name ...]
 """
 
 import json
+import os
 import pathlib
 import re
 import subprocess
@@ -18,6 +19,8 @@ CHAT, UPSTREAM = "internal/server/chat.go", "internal/server/upstream.go"
 EXCHANGE, SERVER = "internal/server/exchange.go", "internal/server/server.go"
 OPENAI, ANTHROPIC, MAIN = "internal/provider/openai.go", "internal/provider/anthropic.go", "cmd/gateway/main.go"
 STORE, POLLER = "internal/policy/store.go", "internal/distribution/poller.go"
+ADMIT, CLOSE, ADMISSION = "internal/admission/admit.lua", "internal/admission/close.lua", "internal/admission/admission.go"
+RESERVE = "internal/server/reserve.go"
 POLICY, REQUEST, SSE = "internal/policy/policy.go", "internal/api/request.go", "internal/sse/reader.go"
 
 # name: (what it breaks, file, original, replacement)
@@ -33,7 +36,7 @@ MUTATIONS = {
     "ignore-key-aliases": ("INV-03", POLICY, "|| !slices.Contains(key.Aliases, model)", ""),
     "ignore-host-allowlist": ("T-05", POLICY, "case !slices.Contains(options.AllowedHosts, u.Host):", "case false:"),
     "follow-redirects": ("T-05", UPSTREAM, "CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },", ""),
-    "ignore-limits": ("fail closed", POLICY, "if len(s.Limits) > 0 {", "if false {"),
+    "ignore-limits": ("fail closed", POLICY, "if len(s.Limits) > 0 && !options.EnforceLimits {", "if false {"),
     "drop-unknown-fields": ("INV-11", REQUEST, "json.Unmarshal(body, request, json.RejectUnknownMembers(true))", "json.Unmarshal(body, request)"),
     "drop-supported-field": ("INV-11", REQUEST, "upstream.Model = model", "upstream.Model, upstream.TopP = model, nil"),
     "ignore-capabilities": ("INV-11", CHAT, "if !route.Deployment.Supports(need.Capability) {", "if false {"),
@@ -90,6 +93,30 @@ MUTATIONS = {
     "hide-anthropic-limits": ("INV-11", ANTHROPIC, 'if param := unavailable(request); param != "" {', "if false {\n\t\tparam := unavailable(request)"),
     "sum-usage": ("INV-13", ANTHROPIC, "*field.to = *field.from", "sum := **field.from\n\t\t\tif *field.to != nil {\n\t\t\t\tsum += **field.to\n\t\t\t}\n\t\t\t*field.to = &sum"),
     "split-tool-results": ("tool loop", ANTHROPIC, 't.Content[0].Type == "tool_result"', "false"),
+    "one-too-many": ("INV-04", ADMIT, "redis.call('ZCARD', s.inflight) >= s.concurrency", "redis.call('ZCARD', s.inflight) > s.concurrency"),
+    "ignore-marker": ("INV-03", ADMIT, "if redis.call('EXISTS', s.revoked) == 1 then", "if false then"),
+    "bucket-overflows": ("INV-04", ADMIT, "return math.min(size * minute, tonumber(stored[1]) + passed * rate)", "return tonumber(stored[1]) + passed * rate"),
+    "key-stays-forever": ("memory", ADMIT, "redis.call('PEXPIRE', s.inflight, lease)", ""),
+    "close-twice": ("INV-05", CLOSE, "if not reserved then\n", "if not reserved then reserved = 0 end\nif false then\n"),
+    "refill-new-limit": ("INV-04", CLOSE, "if rate == tpm or back < 0 then", "if true then"),
+    "cut-new-limit": ("availability", CLOSE, "tonumber(stored[3]) or tpm", "tpm"),
+    "late-admission": ("FS-13", CLOSE, "redis.call('SET', KEYS[2], 1, 'EX', 600)", ""),
+    "crowd-out": ("FS-14", RESERVE, "ex.server.settle(ex.server.doubtful, request, 0)", "ex.server.settle(ex.server.settling, request, 0)"),
+    "paused-limit-stops-policy": ("availability", POLICY, "(*l.Burst == 0 && *l.RPM != 0)", "(*l.Burst == 0) != (*l.RPM == 0)"),
+    "keep-lease": ("FS-13", CLOSE, "redis.call('ZREM', KEYS[k + 2], ARGV[1])", ""),
+    "refund-unknown": ("INV-08", CLOSE, "used < 0 and 0 or", "used < 0 and tonumber(reserved) or"),
+    "forgive-overuse": ("INV-04", CLOSE, "level = math.min(full, level + back * minute)", "level = math.min(full, math.max(0, level + back * minute))"),
+    "plain-redis": ("T-09", ADMISSION, 'if u.Scheme == "redis" && !insecure {', "if false {"),
+    "repeat-admission": ("INV-04", ADMISSION, "options.MaxRetries = -1", "options.MaxRetries = 3"),
+    "admit-without-redis": ("fail closed", RESERVE, "return errAdmissionUnavailable()\n\t}\n\tif decision", "return nil\n\t}\n\tif decision"),
+    "forget-lost-admission": ("INV-08", RESERVE, "if !errors.Is(err, admission.ErrNotAsked) {", "if false && !errors.Is(err, admission.ErrNotAsked) {"),
+    "unknown-is-free": ("INV-08", RESERVE, "used := int64(keepEstimate)", "used := int64(0)"),
+    "failure-is-free": ("INV-08", RESERVE, "return status < http.StatusInternalServerError ||", "return status < 600 ||"),
+    "leaving-client-keeps-lease": ("FS-10", RESERVE, "context.WithoutCancel(ex.r.Context())", "ex.r.Context()"),
+    "never-settle": ("INV-08", CHAT, "defer ex.settle()", ""),
+    "drop-settlements-at-exit": ("FS-21", SERVER, "s.unsettled.Wait()", "_ = 0"),
+    "client-waits-for-redis": ("latency", EXCHANGE, 'header.Set("Content-Length", strconv.Itoa(len(body)))', ""),
+    "limit-of-nobody": ("fail closed", POLICY, "known = s.tenants[l.ID] != nil", "known = true"),
     "no-reasoning-warning": ("ADR-0005", ANTHROPIC, "call.Warning = ReasoningNotPreserved", ""),
 }
 
@@ -107,6 +134,7 @@ def run(name):
         overlay.write_text(json.dumps({"Replace": {str(source): str(mutant)}}), encoding="utf-8")
         result = subprocess.run(
             ["go", "test", "-vet=off", "-failfast", "-timeout=60s", f"-overlay={overlay}", "./internal/...", "./cmd/..."],
+            env=dict(os.environ, CI="true"),  # a test without its Redis must fail, not be skipped
             cwd=GATEWAY, capture_output=True, text=True, encoding="utf-8", errors="replace",
         )
     output = result.stdout + result.stderr

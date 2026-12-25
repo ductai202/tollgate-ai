@@ -13,6 +13,7 @@ import (
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/ductai202/tollgate-ai/gateway/internal/admission"
 	"github.com/ductai202/tollgate-ai/gateway/internal/api"
 	"github.com/ductai202/tollgate-ai/gateway/internal/policy"
 )
@@ -47,6 +48,8 @@ type exchange struct {
 	key                        *policy.Key
 	route                      policy.Route
 	usage                      *api.Usage
+	reserved                   *admission.Request // nil if nothing was reserved
+	unexecuted                 bool               // the provider surely did not run the request
 }
 
 func (s *Server) handle(name string, next func(*exchange)) http.HandlerFunc {
@@ -92,6 +95,9 @@ func (ex *exchange) record(operation string, started time.Time) {
 	}
 	if ex.providerStatus != 0 {
 		attributes = append(attributes, slog.Int("provider_status", ex.providerStatus))
+	}
+	if ex.reserved != nil {
+		attributes = append(attributes, slog.Int64("estimated_tokens", ex.reserved.Tokens))
 	}
 	if ex.usage != nil {
 		attributes = append(attributes,
@@ -146,6 +152,7 @@ func (ex *exchange) authenticate() (*policy.Key, *api.Error) {
 func (ex *exchange) respond(body []byte) {
 	ex.outcome, ex.status = outcomeCompleted, http.StatusOK
 	ex.w.Header().Set("Content-Type", "application/json")
+	ex.w.Header().Set("Content-Length", strconv.Itoa(len(body))) // so the client does not wait for settle
 	if err := ex.write(body); err != nil {
 		ex.outcome = ex.writeFailure(err)
 	}
@@ -165,6 +172,7 @@ func (ex *exchange) fail(outcome string, apiErr *api.Error) {
 	ex.status = apiErr.Status
 	header := ex.w.Header()
 	header.Set("Content-Type", "application/json")
+	header.Set("Content-Length", strconv.Itoa(len(body)))
 	if apiErr.RetryAfter > 0 {
 		header.Set("Retry-After", strconv.Itoa(int(apiErr.RetryAfter.Seconds())))
 	}

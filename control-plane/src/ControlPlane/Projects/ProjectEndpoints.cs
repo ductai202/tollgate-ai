@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Tollgate.ControlPlane.Access;
 using Tollgate.ControlPlane.Audit;
 using Tollgate.ControlPlane.Data;
+using Tollgate.ControlPlane.Revocation;
 
 namespace Tollgate.ControlPlane.Projects;
 
@@ -76,6 +77,7 @@ public static class ProjectEndpoints
         {
             return refusal;
         }
+        var before = row.Status;
         var changes = new Changes()
             .Apply("name", body.Name, row.Name, v => row.Name = v)
             .Apply("status", body.Status, row.Status, v => row.Status = v);
@@ -83,6 +85,10 @@ public static class ProjectEndpoints
         {
             audit.Record(tenant, "project.updated", project, changes);
             await db.SaveChangesAsync(cancel);
+            if (row.Status != before)
+            {
+                await Outbox.AddAsync(db, Scope.Project, project, revoked: row.Status == Status.Disabled, cancel);
+            }
         }
         return Answers.WithVersion(http.Response, row, ProjectView.Of(row));
     }

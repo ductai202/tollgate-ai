@@ -1,4 +1,5 @@
 using DotNet.Testcontainers.Builders;
+using DotNet.Testcontainers.Containers;
 using Npgsql;
 using Testcontainers.PostgreSql;
 using Tollgate.ControlPlane.Data;
@@ -10,6 +11,7 @@ namespace Tollgate.ControlPlane.Tests;
 /// <summary>
 /// A real PostgreSQL, with the same roles as a deployment. The API under test always
 /// connects as <c>tollgate_app</c>, because a superuser would bypass row-level security.
+/// A real Redis starts next to it. Its keys hold random IDs, so all tests can share it.
 /// </summary>
 public sealed class PostgresServer : IAsyncLifetime
 {
@@ -21,13 +23,21 @@ public sealed class PostgresServer : IAsyncLifetime
         .WithCommand("-c", "max_connections=300", "-c", "fsync=off")
         .Build();
 
+    private readonly IContainer redis = new ContainerBuilder("redis:8-alpine")
+        .WithPortBinding(6379, assignRandomHostPort: true)
+        .WithCommand("redis-server", "--save", "")
+        .WithWaitStrategy(Wait.ForUnixContainer().UntilCommandIsCompleted("redis-cli", "ping"))
+        .Build();
+
     public string AppConnection { get; private set; } = "";
     public string AdminConnection { get; private set; } = "";
+    public string RedisConnection { get; private set; } = "";
     public ControlPlaneApi Api { get; private set; } = null!;
 
     public async ValueTask InitializeAsync()
     {
-        await container.StartAsync();
+        await Task.WhenAll(container.StartAsync(), redis.StartAsync());
+        RedisConnection = $"127.0.0.1:{redis.GetMappedPublicPort(6379)}";
         (AppConnection, AdminConnection) = await MigrateAsync("tollgate");
         Api = new ControlPlaneApi(AppConnection);
     }
@@ -60,6 +70,7 @@ public sealed class PostgresServer : IAsyncLifetime
     {
         await Api.DisposeAsync();
         await container.DisposeAsync();
+        await redis.DisposeAsync();
     }
 }
 

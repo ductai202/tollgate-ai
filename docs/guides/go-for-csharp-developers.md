@@ -39,6 +39,8 @@ sequenceDiagram
 | [`policy/policy.go`](../../gateway/internal/policy/policy.go) | Keys, tenants, model routing | A domain service over immutable data |
 | [`policy/store.go`](../../gateway/internal/policy/store.go) | Holds the snapshot in force and its age | A singleton with a `volatile` field |
 | [`distribution/poller.go`](../../gateway/internal/distribution/poller.go) | Fetches new snapshots | A `BackgroundService` |
+| [`admission/admission.go`](../../gateway/internal/admission/admission.go) | Asks Redis whether a request may start | A client for a Lua script, with StackExchange.Redis |
+| [`server/reserve.go`](../../gateway/internal/server/reserve.go) | Reserves before the call, settles after it | A `try`/`finally` around the call |
 | [`provider/provider.go`](../../gateway/internal/provider/provider.go) | Translates to and from each provider's format | Strategy behind an interface |
 | [`server/upstream.go`](../../gateway/internal/server/upstream.go) | Calls the provider | A typed `HttpClient` |
 | [`server/chat.go`](../../gateway/internal/server/chat.go) | Streaming and cancellation | A streaming endpoint |
@@ -209,7 +211,7 @@ func run(ctx context.Context, getenv func(string) string, output io.Writer) erro
 
 `main` only calls `run` with the real environment. Tests call `run` with a fake `getenv` and an in-memory output. **Passing a function is the simplest form of dependency injection**: in C# you might define `IEnvironment`, while here a `Func<string, string>` is enough.
 
-There is no DI container. `server.New(config, store, credentials, logger, tracers)` is an ordinary call, so a missing dependency is a compile error and not a runtime one.
+There is no DI container. `server.New(config, store, credentials, gate, logger, tracers)` is an ordinary call, so a missing dependency is a compile error and not a runtime one.
 
 ### Middleware
 
@@ -301,6 +303,37 @@ The object is needed because the two formats end differently. For the answer "Hi
 | `message_stop` | Nothing | `finish_reason: "stop"`, then `[DONE]` |
 
 If the connection breaks after `message_delta`, the client has not seen a finish reason, so it cannot mistake the cut answer for a complete one. The [Phase 3 review guide](phase-3-review.md) shows every case in a diagram.
+
+### Calling a script in Redis
+
+[`admission.go`](../../gateway/internal/admission/admission.go) keeps the scripts in their own `.lua` files:
+
+```go
+//go:embed admit.lua
+admitSource string
+```
+
+`//go:embed` looks like a comment, but it tells the compiler to put the file into the program. It is Go's `EmbeddedResource`, checked at compile time: a missing file does not build.
+
+`redis.NewScript(...).Run` sends only the hash of the script, and the whole text only if Redis does not know it yet. StackExchange.Redis does the same in `ScriptEvaluate`.
+
+**A nullable number is a pointer.** Go has no `long?`. In `policy.Limit`, `RPM *int64` is `nil` for "no limit" and points to `0` for "blocked". Read it with `*l.RPM`, after a check for `nil`. The tests write `new(int64(7))`, which gives a pointer to 7.
+
+**An interface at the place of use.** `server` defines `Gate` with the two methods it needs. `admission.Redis` never mentions it, and still fits. The tests put a `scriptedGate` there. In C#, `RedisGate` would have to say `: IGate`.
+
+There is a trap: a `nil` pointer inside an interface is not equal to `nil`. That is why `counters` in `main.go` returns a plain `nil` and not an empty `*admission.Redis`.
+
+### Work that outlives the request
+
+`settle` in [`reserve.go`](../../gateway/internal/server/reserve.go) shows three techniques:
+
+```go
+ctx, cancel := context.WithTimeout(context.WithoutCancel(ex.r.Context()), ex.server.config.AdmissionTimeout)
+```
+
+- `context.WithoutCancel` keeps the values of the request, such as the trace, but ignores that the client has left. In C#, you would pass `CancellationToken.None` instead of `HttpContext.RequestAborted`.
+- `s.unsettled.Go(func() { ... })` starts a goroutine and counts it. `Shutdown` calls `s.unsettled.Wait()`. In C#, you would keep the tasks in a list and call `Task.WhenAll`.
+- `settling` is a channel with 1,000 places, used as a semaphore. `select` with `default` tries to take a place without waiting, like `SemaphoreSlim.Wait(0)`.
 
 ### Patterns left out on purpose
 

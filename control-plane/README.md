@@ -1,6 +1,6 @@
 # Control plane
 
-C#/.NET service for administrators. It manages tenants, members, projects, API keys, the routing to models with its versions, and the audit log. Gateways fetch the result from `/internal/v1/snapshot`.
+C#/.NET service for administrators. It manages tenants, members, projects, API keys, limits, the routing to models with its versions, and the audit log. Gateways fetch the result from `/internal/v1/snapshot`.
 
 [Design](../docs/architecture/control-plane.md) · [API contract](../contracts/openapi/admin.v1.json) · Review guides: [4a](../docs/guides/phase-4a-review.md), [4b](../docs/guides/phase-4b-review.md), [4c](../docs/guides/phase-4c-review.md)
 
@@ -47,6 +47,12 @@ You need the .NET SDK 10.0.405 or a later patch, and Docker.
 
 Then allow the aliases for a tenant, and for its keys. `POST /admin/v1/routing/versions/{version}/rollback` puts an old version in force again.
 
+## Revoke quickly
+
+Revoking a key, or disabling a tenant or project, reaches gateways through Redis in about a second. Set `ConnectionStrings:Redis`, for example to `127.0.0.1:6379` in Development. In any other environment it is required and must have `ssl=true`. The Redis user needs only `SET` and `DEL` on `revoked:*`, and the connection commands `PING`, `ECHO`, and `HELLO`.
+
+Without Redis, or while it is down, revocations reach gateways only with the next snapshot. The messages wait in the table `outbox`, and the log says so.
+
 ## Connect a gateway
 
 1. Write a random token of at least 32 characters to a file, for example with `openssl rand -hex 32`. Never commit it.
@@ -63,7 +69,7 @@ To run the whole system once, with a fake provider and an automatic test, use `p
 dotnet test
 ```
 
-The tests start their own PostgreSQL in Docker. With Docker older than version 25, set `DOCKER_API_VERSION=1.43` first.
+The tests start their own PostgreSQL and Redis in Docker. With Docker older than version 25, set `DOCKER_API_VERSION=1.43` first.
 
 After an intended change of the API, set `UPDATE_CONTRACT=1` for one run, and review the new contract.
 

@@ -2,6 +2,8 @@ using Microsoft.EntityFrameworkCore;
 using Tollgate.ControlPlane.Access;
 using Tollgate.ControlPlane.Audit;
 using Tollgate.ControlPlane.Data;
+using Tollgate.ControlPlane.Limits;
+using Tollgate.ControlPlane.Revocation;
 
 namespace Tollgate.ControlPlane.Keys;
 
@@ -154,6 +156,7 @@ public static class KeyEndpoints
         await db.SaveChangesAsync(cancel); // first, because it frees the name for the successor
 
         var issued = Issue(tenant, project, old.Name, old.Aliases, body.ExpiresAt, old.Id, now, db, audit);
+        await LimitEndpoints.CopyToSuccessorAsync(tenant, old.Id, issued.Id, db, audit, cancel);
         await db.SaveChangesAsync(cancel);
         return TypedResults.Created((string?)null, issued);
     }
@@ -170,12 +173,13 @@ public static class KeyEndpoints
             row.RevokedAt = Clock.Now;
             audit.Record(tenant, "api_key.revoked", key, new Changes().Set("revoked_at", row.RevokedAt));
             await db.SaveChangesAsync(cancel);
+            await Outbox.AddAsync(db, Scope.Key, key, revoked: true, cancel);
         }
         return TypedResults.Ok(KeyView.Of(row));
     }
 
     /// <summary>Reads a key and holds it until the transaction ends, so two changes happen one after the other.</summary>
-    private static Task<ApiKey?> LockAsync(string tenant, string project, string key, ControlPlaneDb db, CancellationToken cancel) =>
+    public static Task<ApiKey?> LockAsync(string tenant, string project, string key, ControlPlaneDb db, CancellationToken cancel) =>
         db.ApiKeys.FromSql($"SELECT * FROM api_keys WHERE tenant_id = {tenant} AND project_id = {project} AND id = {key} FOR UPDATE")
             .SingleOrDefaultAsync(cancel);
 

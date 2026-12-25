@@ -1,4 +1,4 @@
-"""Runs the whole system and follows one key from its creation to its revocation.
+"""Runs the whole system and follows a key from its creation to its revocation.
 
 Usage: python tests/e2e/policy.py [--keep]. Needs only Docker and Python.
 """
@@ -78,6 +78,29 @@ def publish(*models):
     return admin("POST", "/routing/draft/publish", {"current_version": changes["current_version"]}, etag)[0]["version"]
 
 
+def code(answer):
+    status, _, body = answer
+    return status, ((body or {}).get("error") or {}).get("code")
+
+
+def limits(project, issued, key):
+    path = f"{project}/keys/{issued['id']}/limits"
+
+    def put(**values):
+        _, etag = admin("GET", path)
+        admin("PUT", path, {"rpm": None, "burst": None, "tpm": None, "concurrency": None} | values, etag)
+
+    put(rpm=1, burst=3)
+    wait("a request limit applies", lambda: code(chat(key)) == (429, "rate_limited"))
+    put(tpm=1)
+    wait("a token limit applies", lambda: code(chat(key)) == (429, "token_rate_limited"))
+    assert chat(key)[1]["x-should-retry"] == "false"
+    put(concurrency=0)
+    wait("a concurrency limit applies", lambda: code(chat(key)) == (429, "concurrency_limited"))
+    put()
+    wait("without limits requests pass", lambda: chat(key)[0] == 200)
+
+
 def policy():
     return call("GET", OPS + "/policy")[2] or {}
 
@@ -118,8 +141,25 @@ def scenario(compose, private):
     compose("start", "control-plane")
     wait("policy is fresh again", lambda: policy().get("freshness") == "fresh")
 
+    limits(project, issued, key)
+    for number in range(3):  # polling alone could be lucky once, but not three times
+        another, _ = admin("POST", project + "/keys", {"name": f"short-{number}", "aliases": ["chat"]})
+        wait("another key calls a model", lambda: chat(another["token"])[0] == 200)
+        admin("POST", f"{project}/keys/{another['id']}/revoke")
+        wait("a revoked key stops within 2 s", lambda: chat(another["token"])[0] == 401, 2)
+
+    edit(tenant, {"status": "disabled"})
+    wait("a disabled tenant stops within 2 s", lambda: chat(key)[0] == 401, 2)
+    edit(tenant, {"status": "active"})
+    wait("an enabled tenant works again", lambda: chat(key)[0] == 200)
+
+    compose("stop", "redis")
+    wait("without Redis nobody is admitted", lambda: code(chat(key)) == (503, "admission_unavailable"))
+    compose("start", "redis")
+    wait("requests pass again", lambda: chat(key)[0] == 200)
+
     admin("POST", f"{project}/keys/{issued['id']}/revoke")
-    wait("a revoked key stops working", lambda: chat(key)[0] == 401)
+    wait("the first key stops within 2 s", lambda: chat(key)[0] == 401, 2)
 
     logs = compose("logs", "--no-color", capture=True)
     secret = key.rsplit("_", 1)[1]
@@ -131,9 +171,13 @@ def main():
     with tempfile.TemporaryDirectory() as folder:
         token = pathlib.Path(folder) / "gateway-token"
         token.write_text(secrets.token_hex(32))
-        token.chmod(0o644)  # the container's user must read it
+        password = pathlib.Path(folder) / "redis-password"
+        password.write_text(secrets.token_hex(32))
+        for file in (token, password):
+            file.chmod(0o644)  # the container's user must read it
         env = dict(os.environ, TOLLGATE_OWNER_PASSWORD=secrets.token_hex(16), TOLLGATE_APP_PASSWORD=secrets.token_hex(16),
-                   TOLLGATE_SIGNING_KEY=base64.b64encode(SIGNING_KEY).decode(), TOLLGATE_TOKEN_FILE=str(token))
+                   TOLLGATE_SIGNING_KEY=base64.b64encode(SIGNING_KEY).decode(), TOLLGATE_TOKEN_FILE=str(token),
+                   TOLLGATE_REDIS_PASSWORD_FILE=str(password), TOLLGATE_REDIS_PASSWORD=password.read_text())
 
         def compose(*arguments, capture=False):
             command = ["docker", "compose", "-f", str(ROOT / "deploy/compose/full.yaml"), *arguments]
@@ -141,7 +185,7 @@ def main():
 
         try:
             compose("up", "--build", "--detach", "--quiet-pull")
-            scenario(compose, [token.read_text(), env["TOLLGATE_OWNER_PASSWORD"], env["TOLLGATE_APP_PASSWORD"], env["TOLLGATE_SIGNING_KEY"]])
+            scenario(compose, [token.read_text(), password.read_text(), env["TOLLGATE_OWNER_PASSWORD"], env["TOLLGATE_APP_PASSWORD"], env["TOLLGATE_SIGNING_KEY"]])
             print("policy test passed")
         except BaseException:
             compose("logs", "--no-color", "--tail", "40")

@@ -15,6 +15,7 @@ import (
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/ductai202/tollgate-ai/gateway/internal/admission"
 	"github.com/ductai202/tollgate-ai/gateway/internal/api"
 	"github.com/ductai202/tollgate-ai/gateway/internal/policy"
 	"github.com/ductai202/tollgate-ai/gateway/internal/provider"
@@ -68,6 +69,12 @@ func (s *Server) chat(ex *exchange) {
 		ex.w.Header().Set("X-Tollgate-Warning", call.Warning)
 	}
 	ex.w.Header().Set("X-Tollgate-Max-Output-Tokens", strconv.FormatInt(request.MaxOutput(limit), 10))
+
+	if apiErr := ex.admit(key, admission.Estimate(len(call.Body), request.MaxOutput(limit))); apiErr != nil {
+		ex.fail(outcomeRejected, apiErr)
+		return
+	}
+	defer ex.settle()
 
 	ctx, cancel := context.WithCancelCause(ex.r.Context())
 	defer cancel(nil)
@@ -128,6 +135,7 @@ func (ex *exchange) resolve(key *policy.Key, request *api.ChatRequest) (policy.R
 // provider may have received the request, and output whether the client has
 // already received part of the answer.
 func (ex *exchange) abort(ctx context.Context, err error, sent, output bool) {
+	ex.unexecuted = !sent
 	switch cause := context.Cause(ctx); {
 	case errors.Is(cause, errDeadline):
 		ex.fail(outcomeDeadline, errDeadlineExceeded())
@@ -186,6 +194,7 @@ func (ex *exchange) relay(ctx context.Context, adapter provider.Adapter, call *p
 	defer func() { _ = resp.Body.Close() }()
 	ex.providerStatus = resp.StatusCode
 	if resp.StatusCode != http.StatusOK {
+		ex.unexecuted = refusedBeforeWork(resp.StatusCode)
 		ex.fail(outcomeProviderError, refusal(resp, adapter))
 		return
 	}
@@ -290,6 +299,7 @@ func (ex *exchange) relayStream(ctx context.Context, cancel context.CancelCauseF
 			ex.abort(ctx, context.Cause(ctx), true, started)
 			return
 		case item.refused != nil:
+			ex.unexecuted = refusedBeforeWork(item.status)
 			ex.fail(outcomeProviderError, item.refused)
 			return
 		case item.err != nil:

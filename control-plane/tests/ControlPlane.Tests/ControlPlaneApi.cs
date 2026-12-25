@@ -14,7 +14,7 @@ using Microsoft.IdentityModel.Tokens;
 namespace Tollgate.ControlPlane.Tests;
 
 /// <summary>The real application in memory, with locally signed tokens and captured logs.</summary>
-public sealed class ControlPlaneApi(string connection, string environment = "Development", bool captureLogs = false) : WebApplicationFactory<Program>
+public sealed class ControlPlaneApi(string connection, string environment = "Development", bool captureLogs = false, string redis = "") : WebApplicationFactory<Program>
 {
     public const string Issuer = "https://idp.test/realm";
     public const string Audience = "tollgate-admin";
@@ -28,6 +28,7 @@ public sealed class ControlPlaneApi(string connection, string environment = "Dev
         builder.UseEnvironment(environment);
         const string scheme = "Authentication:Schemes:Bearer:";
         builder.UseSetting("ConnectionStrings:ControlPlane", connection);
+        builder.UseSetting("ConnectionStrings:Redis", redis);
         builder.UseSetting(scheme + "ValidIssuer", Issuer);
         builder.UseSetting(scheme + "ValidAudiences:0", Audience);
         builder.UseSetting(scheme + "SigningKeys:0:Issuer", Issuer);

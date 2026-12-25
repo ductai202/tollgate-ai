@@ -43,7 +43,10 @@ func TestRefusesToStartWithUnsafeConfiguration(t *testing.T) {
 		"unclear flag":           {map[string]string{"TOLLGATE_ALLOW_INSECURE_FAKE": "maybe"}, "TOLLGATE_ALLOW_INSECURE_FAKE"},
 		"no source of policy":    {map[string]string{"TOLLGATE_SNAPSHOT_FILE": ""}, "TOLLGATE_SNAPSHOT_FILE"},
 		"two sources of policy":  {map[string]string{"TOLLGATE_CONTROL_PLANE_URL": "https://control.example.com"}, "TOLLGATE_SNAPSHOT_FILE"},
-		"no service token":       {map[string]string{"TOLLGATE_SNAPSHOT_FILE": "", "TOLLGATE_CONTROL_PLANE_URL": "https://control.example.com"}, "TOKEN_FILE"},
+		"no service token":       {map[string]string{"TOLLGATE_REDIS_URL": "rediss://redis.example.com", "TOLLGATE_SNAPSHOT_FILE": "", "TOLLGATE_CONTROL_PLANE_URL": "https://control.example.com"}, "TOKEN_FILE"},
+		"no Redis":               {map[string]string{"TOLLGATE_SNAPSHOT_FILE": "", "TOLLGATE_CONTROL_PLANE_URL": "https://control.example.com"}, "TOLLGATE_REDIS_URL"},
+		"unencrypted Redis":      {map[string]string{"TOLLGATE_REDIS_URL": "redis://redis.example.com"}, "rediss"},
+		"no Redis password":      {map[string]string{"TOLLGATE_REDIS_URL": "rediss://redis.example.com", "TOLLGATE_REDIS_PASSWORD_FILE": "nowhere"}, "TOLLGATE_REDIS_PASSWORD_FILE"},
 		"missing snapshot":       {map[string]string{"TOLLGATE_SNAPSHOT_FILE": "nowhere.json"}, "nowhere.json"},
 	}
 	for name, test := range tests {
@@ -136,6 +139,7 @@ func TestStartsBeforeTheControlPlane(t *testing.T) {
 		t.Fatal(err)
 	}
 	ops := serve(t, map[string]string{
+		"TOLLGATE_REDIS_URL": "redis://127.0.0.1:1", "TOLLGATE_ALLOW_INSECURE_REDIS": "true", // not needed until a request comes
 		"TOLLGATE_SNAPSHOT_FILE": "", "TOLLGATE_CONTROL_PLANE_URL": control.URL,
 		"TOLLGATE_CONTROL_PLANE_TOKEN_FILE": tokenFile, "TOLLGATE_ALLOW_INSECURE_CONTROL_PLANE": "true",
 	})

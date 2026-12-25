@@ -71,14 +71,14 @@ A stream may fall back after its headers are sent, so the final deployment and a
 | 404 | `not_found` | Check the method and path |
 | 408 | `request_timeout` | Send the body faster |
 | 413 | `request_too_large` (default limit 2 MiB) | Send less |
-| 429 | `rate_limited`, `concurrency_limited`, `token_rate_limited` | Wait for `retry-after` |
+| 429 | `rate_limited`, `concurrency_limited`, `token_rate_limited` | Wait for `retry-after`. If it is missing, the request can never pass this limit |
 | 429 | `budget_exceeded`, with `x-should-retry: false` | Not retry automatically |
 | 502 | `provider_error`, `provider_outcome_unknown` | Decide. The call may have been billed |
 | In stream | `stream_interrupted`, or another 5xx code | Treat the output as incomplete |
 | 503 | `policy_expired`, `admission_unavailable`, `no_healthy_deployment` | Retry later |
 | 504 | `deadline_exceeded` | Decide. The call may have been billed |
 
-OpenAI SDKs retry 408, 409, 429, and 5xx by themselves and honor `x-should-retry` (confirmed in the Python SDK source). The gateway sends `x-should-retry: false` with `budget_exceeded`, `provider_outcome_unknown`, and `deadline_exceeded`, so that an SDK does not silently repeat a call that may already have been billed. It also sends it with `no_healthy_deployment` when waiting cannot help: the model is not set up on this gateway, or the provider account is out of funds.
+OpenAI SDKs retry 408, 409, 429, and 5xx by themselves and honor `x-should-retry` (confirmed in the Python SDK source). The gateway sends `x-should-retry: false` with `budget_exceeded`, `provider_outcome_unknown`, and `deadline_exceeded`, so that an SDK does not silently repeat a call that may already have been billed. It also sends it with the three limit codes when the limit is 0, or when the request needs more tokens than one minute allows, and with `no_healthy_deployment` when waiting cannot help: the model is not set up on this gateway, or the provider account is out of funds.
 
 Provider error text is not passed through verbatim, because it can reveal account details.
 
@@ -177,6 +177,6 @@ Values are illustrative. The snapshot contains key hashes and policy, but never 
 
 ## Admin API
 
-Versioned under `/admin/v1`, described in [`admin.v1.json`](../../contracts/openapi/admin.v1.json). Today it covers tenants, members, projects, keys, routing, policy versions, and audit events. Limits and usage follow in Phase 5.
+Versioned under `/admin/v1`, described in [`admin.v1.json`](../../contracts/openapi/admin.v1.json). Today it covers tenants, members, projects, keys, limits, routing, policy versions, and audit events. Usage follows in Phase 5b.
 
 Updates require `If-Match` to prevent lost changes. A repeated create gives 409, because names are unique. The [Phase 4 design](control-plane.md) has the rules.

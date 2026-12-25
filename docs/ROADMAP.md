@@ -116,7 +116,7 @@ One request travels the full path through a real network, with no database, no R
 | 7 | Unknown and unsupported fields are rejected by name | INV-11 |
 | 8 | `SIGTERM` with active streams drains them, or ends them explicitly | FS-21 |
 | 9 | Canary strings in prompts and keys do not appear in logs or traces | INV-10 |
-| 10 | A snapshot with an unlisted provider host is refused at startup | T-05 |
+| 10 | A snapshot file with an unlisted provider host is refused at startup | T-05 |
 
 All run with the Go race detector.
 

@@ -22,6 +22,7 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	semconv "go.opentelemetry.io/otel/semconv/v1.37.0"
 
+	"github.com/ductai202/tollgate-ai/gateway/internal/admission"
 	"github.com/ductai202/tollgate-ai/gateway/internal/distribution"
 	"github.com/ductai202/tollgate-ai/gateway/internal/policy"
 	"github.com/ductai202/tollgate-ai/gateway/internal/server"
@@ -39,7 +40,12 @@ func main() {
 func run(ctx context.Context, getenv func(string) string, output io.Writer) error {
 	logger := slog.New(slog.NewJSONHandler(output, nil))
 	credentials := credentialsIn(getenv("TOLLGATE_CREDENTIALS_DIR"))
-	store, poller, err := policySource(getenv, credentials, logger)
+	gate, disconnect, err := counters(getenv)
+	if err != nil {
+		return err
+	}
+	defer disconnect()
+	store, poller, err := policySource(getenv, credentials, gate != nil, logger)
 	if err != nil {
 		return err
 	}
@@ -55,7 +61,7 @@ func run(ctx context.Context, getenv func(string) string, output io.Writer) erro
 		}
 	}()
 
-	gateway := server.New(server.DefaultConfig(), store, credentials, logger, tracers)
+	gateway := server.New(server.DefaultConfig(), store, credentials, gate, logger, tracers)
 	var listen net.ListenConfig
 	public, err := listen.Listen(ctx, "tcp", valueOr(getenv("TOLLGATE_LISTEN"), ":8080"))
 	if err != nil {
@@ -90,10 +96,36 @@ func run(ctx context.Context, getenv func(string) string, output io.Writer) erro
 	return err
 }
 
+// counters connects to the limits that all gateways share. The gate is nil
+// without Redis, which only works with a snapshot file that has no limits.
+func counters(getenv func(string) string) (server.Gate, func(), error) {
+	address := getenv("TOLLGATE_REDIS_URL")
+	if address == "" {
+		return nil, func() {}, nil
+	}
+	insecure, err := flag(getenv, "TOLLGATE_ALLOW_INSECURE_REDIS")
+	if err != nil {
+		return nil, nil, err
+	}
+	var password func() (string, error)
+	if path := getenv("TOLLGATE_REDIS_PASSWORD_FILE"); path != "" {
+		password = func() (string, error) { return readSecret(path) }
+		if _, err := password(); err != nil {
+			return nil, nil, fmt.Errorf("TOLLGATE_REDIS_PASSWORD_FILE: %w", err)
+		}
+	}
+	const margin = time.Minute // for closing a reservation after the request
+	gate, err := admission.Connect(address, insecure, password, server.DefaultConfig().RequestTimeout+margin)
+	if err != nil {
+		return nil, nil, fmt.Errorf("TOLLGATE_REDIS_URL: %w", err)
+	}
+	return gate, func() { _ = gate.Disconnect() }, nil
+}
+
 // policySource gives the gateway its policy: from a control plane, or from one
 // file that never changes. The poller is nil for a file.
-func policySource(getenv func(string) string, credentials server.Credentials, logger *slog.Logger) (*policy.Store, *distribution.Poller, error) {
-	options := policy.Options{AllowedHosts: strings.FieldsFunc(getenv("TOLLGATE_PROVIDER_HOSTS"), func(r rune) bool { return r == ',' || r == ' ' })}
+func policySource(getenv func(string) string, credentials server.Credentials, limits bool, logger *slog.Logger) (*policy.Store, *distribution.Poller, error) {
+	options := policy.Options{EnforceLimits: limits, AllowedHosts: strings.FieldsFunc(getenv("TOLLGATE_PROVIDER_HOSTS"), func(r rune) bool { return r == ',' || r == ' ' })}
 	var err error
 	if options.AllowInsecureFake, err = flag(getenv, "TOLLGATE_ALLOW_INSECURE_FAKE"); err != nil {
 		return nil, nil, err
@@ -114,6 +146,9 @@ func policySource(getenv func(string) string, credentials server.Credentials, lo
 		return policy.Fixed(snapshot), nil, nil
 	}
 
+	if !limits {
+		return nil, nil, errors.New("TOLLGATE_REDIS_URL is required with a control plane")
+	}
 	path := getenv("TOLLGATE_CONTROL_PLANE_TOKEN_FILE")
 	token := func() (string, error) { return readSecret(path) }
 	if _, err := token(); err != nil {

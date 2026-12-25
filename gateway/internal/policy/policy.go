@@ -43,6 +43,7 @@ var credentialName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 type Options struct {
 	AllowedHosts      []string // exact host or host:port
 	AllowInsecureFake bool     // permits http for the fake provider only
+	EnforceLimits     bool     // the gateway has counters. Without them, limits are refused
 }
 
 // Snapshot is one complete policy version. It is read-only after Parse.
@@ -60,6 +61,7 @@ type Snapshot struct {
 	tenants     map[string]*Tenant
 	aliases     map[string]*Alias
 	deployments map[string]*Deployment
+	limits      map[string]*Limit // by scope and ID
 }
 
 // Key is an API key record. Only the hash of its secret is known.
@@ -74,15 +76,16 @@ type Key struct {
 	hash []byte
 }
 
-// Limit is part of the contract but not enforced yet. See Parse.
+// Limit holds what one tenant, project, or key may use. Nil means no limit of
+// that kind, and zero allows nothing.
 type Limit struct {
 	Scope                 string `json:"scope"`
 	ID                    string `json:"id"`
-	RPM                   int64  `json:"rpm"`
-	Burst                 int64  `json:"burst"`
-	TPM                   int64  `json:"tpm"`
-	Concurrency           int64  `json:"concurrency"`
-	MonthlyBudgetMicroUSD int64  `json:"monthly_budget_micro_usd"`
+	RPM                   *int64 `json:"rpm"`
+	Burst                 *int64 `json:"burst"`
+	TPM                   *int64 `json:"tpm"`
+	Concurrency           *int64 `json:"concurrency"`
+	MonthlyBudgetMicroUSD *int64 `json:"monthly_budget_micro_usd"`
 }
 
 // Tenant holds the hard constraints on where a tenant's data may go.
@@ -172,7 +175,7 @@ type Route struct {
 }
 
 // Parse decodes and validates a snapshot. It refuses policy that this version
-// of the gateway cannot enforce, such as limits, rather than ignoring it. A
+// of the gateway cannot enforce, such as budgets, rather than ignoring it. A
 // deployment that only this gateway may not call is blocked, not refused.
 func Parse(raw []byte, options Options) (*Snapshot, error) {
 	s := &Snapshot{}
@@ -192,8 +195,8 @@ func (s *Snapshot) validate(options Options) error {
 	if s.Version < 1 {
 		return errors.New("version must be positive")
 	}
-	if len(s.Limits) > 0 {
-		return errors.New("limits are not enforced by this version of the gateway")
+	if len(s.Limits) > 0 && !options.EnforceLimits {
+		return errors.New("limits need Redis, which this gateway is not connected to")
 	}
 
 	var err error
@@ -223,6 +226,14 @@ func (s *Snapshot) validate(options Options) error {
 	for _, k := range s.keys {
 		if err := s.validateKey(k); err != nil {
 			return fmt.Errorf("key %q: %w", k.ID, err)
+		}
+	}
+	if s.limits, err = index("limit", s.Limits, (*Limit).name); err != nil {
+		return err
+	}
+	for name, l := range s.limits {
+		if err := s.validateLimit(l); err != nil {
+			return fmt.Errorf("limit %q: %w", name, err)
 		}
 	}
 	return nil
@@ -314,6 +325,48 @@ func (s *Snapshot) validateKey(k *Key) error {
 		}
 	}
 	return nil
+}
+
+func (l *Limit) name() string { return l.Scope + ":" + l.ID }
+
+func (s *Snapshot) validateLimit(l *Limit) error {
+	known := false
+	switch l.Scope {
+	case "tenant":
+		known = s.tenants[l.ID] != nil
+	case "project":
+		known = l.ID != "" // a project is only known through its keys, and may have none
+	case "key":
+		known = s.keys[l.ID] != nil
+	}
+	if !known {
+		return errors.New("its scope or id is unknown")
+	}
+	if l.MonthlyBudgetMicroUSD != nil {
+		return errors.New("budgets are not enforced by this version of the gateway")
+	}
+	const most = 1e9 // keeps the counters inside the whole numbers of the scripts
+	for _, value := range []*int64{l.RPM, l.Burst, l.TPM, l.Concurrency} {
+		if value != nil && (*value < 0 || *value > most) {
+			return errors.New("a value is out of range")
+		}
+	}
+	if l.Burst != nil && (l.RPM == nil || (*l.Burst == 0 && *l.RPM != 0)) {
+		return errors.New("burst does not fit rpm")
+	}
+	return nil
+}
+
+// LimitsFor returns the tenant, the project, and the key itself, each with its
+// limits. A scope without limits is there too, because it can be revoked.
+func (s *Snapshot) LimitsFor(key *Key) []Limit {
+	scopes := []Limit{{Scope: "tenant", ID: key.TenantID}, {Scope: "project", ID: key.ProjectID}, {Scope: "key", ID: key.ID}}
+	for i := range scopes {
+		if set := s.limits[scopes[i].name()]; set != nil {
+			scopes[i] = *set
+		}
+	}
+	return scopes
 }
 
 // Authenticate checks a token of the form tgw_<key id>_<secret>. It gives no
