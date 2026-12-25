@@ -2304,6 +2304,93 @@
         ]
       }
     },
+    "/admin/v1/tenants/{tenant}/usage": {
+      "get": {
+        "tags": [
+          "UsageEndpoints"
+        ],
+        "summary": "Sum the usage of one month. The highest cost comes first, and days come in order. At most 1000 groups",
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "month",
+            "in": "query",
+            "description": "A month in UTC, for example 202612. Without it, the current one.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "group_by",
+            "in": "query",
+            "description": "day, project, api_key, alias, or deployment. Without it, only the total.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsageReport"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpValidationProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or not valid."
+          },
+          "503": {
+            "description": "The database is not available. A change may or may not have been saved."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/admin/v1/tenants/{tenant}/limits": {
       "get": {
         "tags": [
@@ -2368,7 +2455,7 @@
         "tags": [
           "LimitEndpoints"
         ],
-        "summary": "Replace the limits of a tenant. A missing value is no limit, and 0 blocks",
+        "summary": "Replace the limits of a tenant. A missing value is no limit, and 0 blocks. Without a monthly budget, the gateway blocks the tenant",
         "parameters": [
           {
             "name": "tenant",
@@ -3293,6 +3380,13 @@
               "integer"
             ],
             "format": "int64"
+          },
+          "monthly_budget_micro_usd": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int64"
           }
         },
         "additionalProperties": false
@@ -3927,6 +4021,127 @@
           }
         },
         "additionalProperties": false
+      },
+      "UsageGroup": {
+        "required": [
+          "key",
+          "requests",
+          "attempts",
+          "input_tokens",
+          "output_tokens",
+          "cost_micro_usd",
+          "estimated_cost_micro_usd",
+          "uncertain_cost_micro_usd"
+        ],
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "requests": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "attempts": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "input_tokens": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "output_tokens": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "cost_micro_usd": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "estimated_cost_micro_usd": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "uncertain_cost_micro_usd": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "additionalProperties": false
+      },
+      "UsageReport": {
+        "required": [
+          "month",
+          "monthly_budget_micro_usd",
+          "total",
+          "groups"
+        ],
+        "type": "object",
+        "properties": {
+          "month": {
+            "type": "string"
+          },
+          "monthly_budget_micro_usd": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int64"
+          },
+          "total": {
+            "$ref": "#/components/schemas/UsageSum"
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UsageGroup"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "UsageSum": {
+        "required": [
+          "requests",
+          "attempts",
+          "input_tokens",
+          "output_tokens",
+          "cost_micro_usd",
+          "estimated_cost_micro_usd",
+          "uncertain_cost_micro_usd"
+        ],
+        "type": "object",
+        "properties": {
+          "requests": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "attempts": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "input_tokens": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "output_tokens": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "cost_micro_usd": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "estimated_cost_micro_usd": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "uncertain_cost_micro_usd": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "additionalProperties": false
       }
     },
     "securitySchemes": {
@@ -3959,6 +4174,9 @@
     },
     {
       "name": "AuditEndpoints"
+    },
+    {
+      "name": "UsageEndpoints"
     },
     {
       "name": "LimitEndpoints"

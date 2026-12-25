@@ -48,7 +48,7 @@ A request whose estimate is larger than the whole token bucket can never pass. I
 
 ## Estimating tokens
 
-The gateway has no tokenizer. [ADR-0012](../adr/0012-token-estimation.md) explains why. Input is `bytes of the request to the provider / 3`, rounded up. Output is the limit that is sent to the provider. The real count replaces the estimate when the answer ends.
+The gateway has no tokenizer. [ADR-0012](../adr/0012-token-estimation.md) explains why. For input, each digit and symbol of the request counts as one token, and the other text as one token for 3 bytes. Output is the limit that is sent to the provider. The real count replaces the estimate when the answer ends.
 
 ## Admission, and what the client sees
 
@@ -75,14 +75,34 @@ A revoked key, or a disabled project or tenant, writes a row to `outbox` in the 
 
 ## 5b: from estimate to ledger
 
+![A reservation, its close, and the way of the event into the ledger](images/phase-5b-ledger.png)
+
 The reservation in Redis holds everything that the ledger will need, because the gateway may be gone when the attempt is closed. Closing changes the counters and appends one event to a stream, in one script. The control plane inserts it into `usage_entries`, and deletes it from the stream only after the commit.
 
-| Attempt ended | Charged | `basis` | `outcome` |
+| Attempt ended | Charged | `kind` | `basis` |
 | --- | --- | --- | --- |
-| Provider reported usage | Real tokens | `provider_reported` | As it ended |
-| Answer without usage | The estimate, in full | `estimated` | As it ended |
+| Provider reported usage | Real tokens | `settlement` | `provider_reported` |
+| Complete answer without usage | The estimate, in full | `settlement` | `estimated` |
 | Provider surely did not run it | Nothing, and no entry | | |
-| Unknown | The estimate, in full | `estimated` | `uncertain` |
+| Unknown | The estimate, in full | `uncertain_hold` | `estimated` |
+
+`outcome` says how the request ended, for example `completed` or `deadline`. The [event contract](../../contracts/usage/usage-event.schema.json) lists all fields.
+
+**The month.** An attempt counts in the UTC month in which it was reserved, even if it ends in the next one. So a counter never gets back what it did not hold.
+
+**Money.** All amounts are whole micro-USD. A cost is computed once from both token counts, and rounded up.
+
+**Storing events.** One worker in the control plane reads the stream in order, a batch at a time. A PostgreSQL lock lets only one control plane do it.
+
+1. Insert the batch into `usage_entries`. An attempt that is already there is skipped, because each attempt can have only one charge.
+2. Commit.
+3. Delete the events from the stream.
+
+A crash between 2 and 3 repeats the insert, which changes nothing. An event that cannot be understood, or a different charge for an attempt that has one, goes to `usage_rejects`, unchanged, with an error in the log. It neither blocks the others nor gets lost.
+
+The ledger has no foreign keys to tenants or keys: what was spent must be stored, even if something else is wrong. The application can add entries, but not change or delete them.
+
+**Report.** `GET /admin/v1/tenants/{tenant}/usage` sums one month by day, project, key, model, or deployment. It comes from the ledger, so it can be some seconds behind the counters.
 
 ## 5c: when things break
 
@@ -98,14 +118,22 @@ The reservation in Redis holds everything that the ledger will need, because the
 1. **No `reservations` table in PostgreSQL.** Open reservations live in Redis, and closed attempts in the ledger. A table would only repeat what the event says.
 2. **`limits` has nullable values.** "No limit" and "zero" are different.
 
+## Upgrading from 5a
+
+A gateway of 5a refuses a snapshot that contains a budget, because it cannot enforce it. A gateway of 5b blocks every tenant without one. So the order matters:
+
+1. Migrate the database and replace the control plane.
+2. Set the monthly budget of every tenant. From now on, old gateways keep their last snapshot, for at most 15 minutes.
+3. Replace all gateways within these 15 minutes.
+
 ## Known limits
 
 - Between 5a and 5c there is no protection against an emptied Redis: rates start again from full, and in 5b, budgets from zero.
 - An emptied Redis also forgets revocation markers. The snapshot is then the only protection, which takes a few seconds, or up to 15 minutes if a gateway cannot reach the control plane.
 - A crashed gateway holds its concurrency leases for up to 11 minutes. The same happens when Redis is away for more than a minute after a request ends.
 - Changing a limit does not empty the buckets. A larger bucket fills up at the new rate. Requests that started under the old limit give no tokens back to the new one, which evens out within a minute.
-- During the overlap of a rotation, the old and the new key each have the key's full limits. Those of the project and tenant still hold.
+- During the overlap of a rotation, the old and the new key each have the key's full limits. A monthly budget starts from zero with each rotation, because the new key has a new ID. Those of the project and tenant still hold, so set a budget there if it must not be passed.
 - `GET /v1/models` checks the key against the snapshot only. So a revoked key can still read the names of its models for some seconds, but it cannot call one.
-- In an outage of Redis, each gateway keeps at most 1,000 finished requests that wait to be closed. The rest keep their lease until it ends.
-- Estimates can be too low for text with very short tokens. The bucket goes below zero, and a budget can be passed by that error.
+- In an outage of Redis, each gateway keeps at most 1,000 finished requests that wait to be closed. The rest keep their lease until it ends, and their cost stays reserved until the end of the month. They have no entry in the ledger. The same is true for the open requests of a crashed gateway. The sweeper of 5c closes both.
+- Estimates can be too low for some text. The bucket then goes below zero, and a budget can be passed by that error. ADR-0012 has the measurement.
 - Redis must be one primary. The scripts use keys that Redis Cluster would spread over several servers.

@@ -163,6 +163,10 @@ namespace Tollgate.ControlPlane.Data.Migrations
                         .HasColumnType("bigint")
                         .HasColumnName("concurrency");
 
+                    b.Property<long?>("MonthlyBudgetMicroUsd")
+                        .HasColumnType("bigint")
+                        .HasColumnName("monthly_budget_micro_usd");
+
                     b.Property<long>("RowVersion")
                         .IsConcurrencyToken()
                         .HasColumnType("bigint")
@@ -454,6 +458,160 @@ namespace Tollgate.ControlPlane.Data.Migrations
                         {
                             t.HasCheckConstraint("ck_tenants_status", "status IN ('active', 'disabled')");
                         });
+                });
+
+            modelBuilder.Entity("Tollgate.ControlPlane.Data.UsageEntry", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("Alias")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("alias");
+
+                    b.Property<string>("ApiKeyId")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("api_key_id");
+
+                    b.Property<int>("AttemptNo")
+                        .HasColumnType("integer")
+                        .HasColumnName("attempt_no");
+
+                    b.Property<string>("Basis")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("basis");
+
+                    b.Property<long>("CostMicroUsd")
+                        .HasColumnType("bigint")
+                        .HasColumnName("cost_micro_usd");
+
+                    b.Property<string>("DeploymentId")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("deployment_id");
+
+                    b.Property<long>("EstimatedInputTokens")
+                        .HasColumnType("bigint")
+                        .HasColumnName("estimated_input_tokens");
+
+                    b.Property<long>("EstimatedOutputTokens")
+                        .HasColumnType("bigint")
+                        .HasColumnName("estimated_output_tokens");
+
+                    b.Property<long>("InputTokens")
+                        .HasColumnType("bigint")
+                        .HasColumnName("input_tokens");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("kind");
+
+                    b.Property<string>("Month")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("month");
+
+                    b.Property<DateTimeOffset>("OccurredAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("occurred_at");
+
+                    b.Property<string>("Outcome")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("outcome");
+
+                    b.Property<long>("OutputTokens")
+                        .HasColumnType("bigint")
+                        .HasColumnName("output_tokens");
+
+                    b.Property<long>("PolicyVersion")
+                        .HasColumnType("bigint")
+                        .HasColumnName("policy_version");
+
+                    b.Property<long>("PriceVersion")
+                        .HasColumnType("bigint")
+                        .HasColumnName("price_version");
+
+                    b.Property<string>("ProjectId")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("project_id");
+
+                    b.Property<DateTimeOffset>("RecordedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("recorded_at");
+
+                    b.Property<string>("RequestId")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("request_id");
+
+                    b.Property<int>("Sequence")
+                        .HasColumnType("integer")
+                        .HasColumnName("sequence");
+
+                    b.Property<string>("TenantId")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("tenant_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("RequestId", "AttemptNo")
+                        .IsUnique()
+                        .HasDatabaseName("IX_usage_entries_one_charge")
+                        .HasFilter("kind <> 'adjustment'");
+
+                    b.HasIndex("TenantId", "Month");
+
+                    b.HasIndex("RequestId", "AttemptNo", "Kind", "Sequence")
+                        .IsUnique();
+
+                    b.ToTable("usage_entries", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_usage_entries_amounts", "kind = 'adjustment' OR (estimated_input_tokens >= 0 AND estimated_output_tokens >= 0 AND input_tokens >= 0 AND output_tokens >= 0 AND cost_micro_usd >= 0)");
+
+                            t.HasCheckConstraint("ck_usage_entries_attempt", "attempt_no >= 1 AND sequence >= 0");
+
+                            t.HasCheckConstraint("ck_usage_entries_basis", "basis IN ('estimated', 'provider_reported', 'reconciled')");
+
+                            t.HasCheckConstraint("ck_usage_entries_kind", "kind IN ('settlement', 'uncertain_hold', 'adjustment')");
+
+                            t.HasCheckConstraint("ck_usage_entries_month", "month ~ '^[0-9]{6}$'");
+                        });
+                });
+
+            modelBuilder.Entity("Tollgate.ControlPlane.Data.UsageReject", b =>
+                {
+                    b.Property<string>("StreamId")
+                        .HasColumnType("text")
+                        .HasColumnName("stream_id");
+
+                    b.Property<string>("Fields")
+                        .IsRequired()
+                        .HasColumnType("json")
+                        .HasColumnName("fields");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("reason");
+
+                    b.Property<DateTimeOffset>("RecordedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("recorded_at");
+
+                    b.HasKey("StreamId");
+
+                    b.ToTable("usage_rejects", (string)null);
                 });
 
             modelBuilder.Entity("Tollgate.ControlPlane.Data.ApiKey", b =>

@@ -2,15 +2,21 @@ package admission
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"maps"
 	"net"
+	"os"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/redis/go-redis/v9"
+	"github.com/santhosh-tekuri/jsonschema/v6"
 
 	"github.com/ductai202/tollgate-ai/gateway/internal/policy"
 	"github.com/ductai202/tollgate-ai/gateway/internal/redistest"
@@ -29,12 +35,19 @@ func connect(t *testing.T, lease time.Duration) *Redis {
 // scopes returns a tenant, a project, and a key that no other test uses.
 func scopes() []policy.Limit {
 	return []policy.Limit{
-		{Scope: "tenant", ID: redistest.ID("t")}, {Scope: "project", ID: redistest.ID("p")}, {Scope: "key", ID: redistest.ID("k")},
+		{Scope: "tenant", ID: redistest.ID("t"), MonthlyBudgetMicroUSD: new(int64(1e9))}, {Scope: "project", ID: redistest.ID("p")}, {Scope: "key", ID: redistest.ID("k")},
 	}
 }
 
 func request(scopes []policy.Limit, tokens int64) Request {
-	return Request{ID: redistest.ID("req"), Scopes: scopes, Tokens: tokens}
+	return priced(scopes, tokens, 0)
+}
+
+func priced(scopes []policy.Limit, tokens, cost int64) Request {
+	return Request{
+		Attempt: Attempt{RequestID: redistest.ID("req"), Number: 1, TenantID: scopes[0].ID, ProjectID: scopes[1].ID, KeyID: scopes[2].ID, InputTokens: tokens},
+		Scopes:  scopes, Cost: cost,
+	}
 }
 
 func (r *Redis) must(t *testing.T, request Request) Decision {
@@ -46,9 +59,14 @@ func (r *Redis) must(t *testing.T, request Request) Decision {
 	return decision
 }
 
-func (r *Redis) finish(t *testing.T, request Request, used int64) {
+func (r *Redis) finish(t *testing.T, request Request, used, cost int64) {
 	t.Helper()
-	if err := r.Close(t.Context(), request, used); err != nil {
+	r.end(t, request, &Result{Kind: Settlement, Basis: ProviderReported, Outcome: "completed", OutputTokens: used, Cost: cost})
+}
+
+func (r *Redis) end(t *testing.T, request Request, result *Result) {
+	t.Helper()
+	if err := r.Close(t.Context(), request, result); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -57,13 +75,61 @@ func (r *Redis) finish(t *testing.T, request Request, used int64) {
 func (r *Redis) content(t *testing.T, scopes []policy.Limit) map[string]string {
 	t.Helper()
 	all := map[string]string{}
-	keys, _ := arguments(Request{Scopes: scopes}, 0, 0)
-	for _, key := range keys[1:] {
+	for _, key := range r.keys(t, scopes) {
 		if dump, err := r.client.Dump(t.Context(), key).Result(); err == nil {
 			all[key] = dump
 		}
 	}
 	return all
+}
+
+func (r *Redis) keys(t *testing.T, scopes []policy.Limit) []string {
+	t.Helper()
+	var keys []string
+	for _, s := range scopes {
+		for _, kind := range []string{"revoked:", "inflight:", "rate:", "tokens:"} {
+			keys = append(keys, kind+s.Scope+":"+s.ID)
+		}
+		keys = append(keys, r.spending(t, s))
+	}
+	return keys
+}
+
+// spending returns the key of this month's budget.
+func (r *Redis) spending(t *testing.T, s policy.Limit) string {
+	t.Helper()
+	now, err := r.client.Time(t.Context()).Result()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return "budget:" + s.Scope + ":" + s.ID + ":" + now.UTC().Format("200601")
+}
+
+// spent checks what every scope has spent and reserved.
+func (r *Redis) spent(t *testing.T, scopes []policy.Limit, spent, reserved string) {
+	t.Helper()
+	for _, s := range scopes {
+		got := r.client.HMGet(t.Context(), r.spending(t, s), "spent", "reserved").Val()
+		if len(got) != 2 || fmt.Sprint(got[0]) != spent || fmt.Sprint(got[1]) != reserved {
+			t.Errorf("%s: spent and reserved = %v, want %s and %s", s.Scope, got, spent, reserved)
+		}
+	}
+}
+
+// events returns the usage events of one tenant.
+func (r *Redis) events(t *testing.T, tenant string) []map[string]any {
+	t.Helper()
+	all, err := r.client.XRange(t.Context(), "usage-events", "-", "+").Result()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found []map[string]any
+	for _, entry := range all {
+		if attempt, ok := entry.Values["attempt"].(string); ok && strings.Contains(attempt, `"`+tenant+`"`) {
+			found = append(found, entry.Values)
+		}
+	}
+	return found
 }
 
 // Covers INV-04. Four gateways share the limits, and all requests come at once.
@@ -78,6 +144,7 @@ func TestGatewaysTogetherNeverPassALimit(t *testing.T) {
 		"concurrency": {func(l *policy.Limit) { l.Concurrency = new(int64(7)) }, 7, 0},
 		"requests":    {func(l *policy.Limit) { l.RPM, l.Burst = new(int64(1)), new(int64(40)) }, 40, 1.0 / 60},
 		"tokens":      {func(l *policy.Limit) { l.TPM = new(int64(1500)) }, 15, 1500.0 / 60 / 100},
+		"budget":      {func(l *policy.Limit) { l.MonthlyBudgetMicroUSD = new(int64(110)) }, 11, 0},
 	} {
 		for scope := range 3 {
 			t.Run(name+" of the "+scopes()[scope].Scope, func(t *testing.T) {
@@ -89,7 +156,7 @@ func TestGatewaysTogetherNeverPassALimit(t *testing.T) {
 				for _, gateway := range gateways {
 					for range each {
 						clients.Go(func() {
-							asked := request(limited, 100)
+							asked := priced(limited, 100, 10)
 							decision, err := gateway.Admit(t.Context(), asked)
 							for errors.Is(err, ErrNotAsked) { // hundreds of new connections at once can be too many
 								time.Sleep(10 * time.Millisecond)
@@ -119,13 +186,15 @@ func TestARefusedRequestConsumesNothing(t *testing.T) {
 		"concurrency": func(l *policy.Limit) { l.Concurrency = new(int64(0)) },
 		"requests":    func(l *policy.Limit) { l.RPM = new(int64(0)) },
 		"tokens":      func(l *policy.Limit) { l.TPM = new(int64(9)) },
+		"budget":      func(l *policy.Limit) { l.MonthlyBudgetMicroUSD = new(int64(0)) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			limited := scopes()
 			for i := range limited {
-				limited[i].RPM, limited[i].TPM, limited[i].Concurrency = new(int64(100)), new(int64(10000)), new(int64(10))
+				// Low enough that no bucket is full again, and gone, while the test runs.
+				limited[i].RPM, limited[i].TPM, limited[i].Concurrency = new(int64(2)), new(int64(10000)), new(int64(10))
 			}
-			if decision := r.must(t, request(limited, 1)); decision.Refused != "" {
+			if decision := r.must(t, request(limited, 5000)); decision.Refused != "" {
 				t.Fatal(decision)
 			}
 			before := r.content(t, limited)
@@ -137,7 +206,7 @@ func TestARefusedRequestConsumesNothing(t *testing.T) {
 			if after := r.content(t, limited); len(before) == 0 || !maps.Equal(before, after) {
 				t.Errorf("counters changed from %d to %d entries, or their content did", len(before), len(after))
 			}
-			if n := r.client.Exists(t.Context(), "reservation:"+refused.ID).Val(); n != 0 {
+			if n := r.client.Exists(t.Context(), "reservation:"+refused.Attempt.Name()).Val(); n != 0 {
 				t.Error("a refused request has a reservation")
 			}
 		})
@@ -153,7 +222,6 @@ func TestClosingReturnsTheLeaseAndTheUnusedTokens(t *testing.T) {
 		"used less":         {100, ""},
 		"used nothing":      {0, ""},
 		"used the estimate": {600, Tokens},
-		"unknown":           {-1, Tokens},
 		"used more":         {900, Tokens},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -166,9 +234,9 @@ func TestClosingReturnsTheLeaseAndTheUnusedTokens(t *testing.T) {
 			if decision := r.must(t, request(limited, 1)); decision.Refused != Concurrency || decision.RetryAfter == 0 {
 				t.Errorf("second at once = %+v", decision)
 			}
-			r.finish(t, first, test.used)
+			r.finish(t, first, test.used, 0)
 			once := r.content(t, limited)
-			r.finish(t, first, 0) // again, with another number
+			r.end(t, first, nil) // again, with another result
 			if !maps.Equal(once, r.content(t, limited)) {
 				t.Error("closing twice changed the counters twice")
 			}
@@ -179,14 +247,187 @@ func TestClosingReturnsTheLeaseAndTheUnusedTokens(t *testing.T) {
 	}
 }
 
-func TestClosingWithoutAReservationChangesNothing(t *testing.T) {
+// Covers INV-08: what an attempt costs, by how it ended.
+func TestClosingChargesOnceAndWritesOneEvent(t *testing.T) {
+	r := connect(t, time.Minute)
+	for name, test := range map[string]struct {
+		result *Result
+		spent  string
+		events int
+	}{
+		"real cost":             {&Result{Kind: Settlement, Basis: ProviderReported, Outcome: "completed", InputTokens: 5, OutputTokens: 7, Cost: 30}, "30", 1},
+		"more than reserved":    {&Result{Kind: Settlement, Basis: ProviderReported, Outcome: "completed", OutputTokens: 9999, Cost: 500}, "500", 1},
+		"free of charge":        {&Result{Kind: Settlement, Basis: ProviderReported, Outcome: "completed"}, "0", 1},
+		"unknown":               {&Result{Kind: UncertainHold, Basis: Estimated, Outcome: "deadline", InputTokens: 100, Cost: 70}, "70", 1},
+		"provider did nothing ": {nil, "<nil>", 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			limited := scopes()
+			attempt := priced(limited, 100, 70)
+			r.must(t, attempt)
+			r.spent(t, limited, "<nil>", "70")
+			for range 2 {
+				r.end(t, attempt, test.result)
+				r.spent(t, limited, test.spent, "0")
+			}
+			r.finish(t, attempt, 1, 1) // a late call with another result
+			r.spent(t, limited, test.spent, "0")
+			events := r.events(t, limited[0].ID)
+			if len(events) != test.events {
+				t.Fatalf("%d events", len(events))
+			}
+			if n := r.client.ZScore(t.Context(), "reservations:expiry", attempt.Attempt.Name()).Err(); n == nil {
+				t.Error("it still waits for its end")
+			}
+			if test.events == 0 {
+				return
+			}
+			event := events[0]
+			if event["cost_micro_usd"] != test.spent || event["month"] != strings.TrimPrefix(r.spending(t, limited[0]), "budget:tenant:"+limited[0].ID+":") {
+				t.Errorf("event = %v", event)
+			}
+			var result Result
+			if text, _ := event["result"].(string); json.Unmarshal([]byte(text), &result) != nil {
+				t.Fatalf("result = %v", event["result"])
+			}
+			result.Cost = test.result.Cost
+			if result != *test.result {
+				t.Errorf("result = %+v", result)
+			}
+		})
+	}
+}
+
+// Redis can lose its data while the provider works. The call was still made.
+// A request that runs over the end of a month belongs to the month that reserved it.
+func TestAMonthPaysForWhatItReserved(t *testing.T) {
+	r := connect(t, time.Minute)
+	limited := scopes()
+	attempt := priced(limited, 100, 70)
+	r.must(t, attempt)
+	for _, s := range limited { // as if the reservation was made in an earlier month
+		if err := r.client.Rename(t.Context(), r.spending(t, s), "budget:"+s.Scope+":"+s.ID+":202001").Err(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := r.client.HSet(t.Context(), "reservation:"+attempt.Attempt.Name(), "month", "202001").Err(); err != nil {
+		t.Fatal(err)
+	}
+	r.finish(t, attempt, 1, 30)
+	r.spent(t, limited, "<nil>", "<nil>")
+	for _, s := range limited {
+		if got := r.client.HMGet(t.Context(), "budget:"+s.Scope+":"+s.ID+":202001", "spent", "reserved").Val(); fmt.Sprint(got) != "[30 0]" {
+			t.Errorf("%s: earlier month = %v", s.Scope, got)
+		}
+	}
+	if events := r.events(t, limited[0].ID); len(events) != 1 || events[0]["month"] != "202001" {
+		t.Errorf("events = %v", events)
+	}
+}
+
+func TestACallIsChargedEvenIfItsReservationIsLost(t *testing.T) {
 	r := connect(t, time.Minute)
 	limited := scopes()
 	limited[0].TPM = new(int64(1000))
-	r.finish(t, request(limited, 500), 900)
-	if content := r.content(t, limited); len(content) != 0 {
-		t.Errorf("%d counters exist", len(content))
+	attempt := priced(limited, 500, 70)
+	for range 2 {
+		r.finish(t, attempt, 900, 30)
+		r.spent(t, limited, "30", "<nil>")
 	}
+	if n := len(r.events(t, limited[0].ID)); n != 1 {
+		t.Errorf("%d events", n)
+	}
+	released := priced(limited, 500, 70)
+	r.end(t, released, nil)
+	r.spent(t, limited, "30", "<nil>")
+}
+
+func TestOnlyATenantNeedsABudget(t *testing.T) {
+	r := connect(t, time.Minute)
+	limited := scopes()
+	limited[0].MonthlyBudgetMicroUSD = nil
+	if decision := r.must(t, priced(limited, 1, 0)); decision.Refused != Budget || decision.RetryAfter != 0 {
+		t.Errorf("a tenant without a budget: %+v", decision)
+	}
+}
+
+// The month before counts when a budget is set in the middle of a month, and
+// what is reserved counts as spent.
+func TestABudgetCountsWhatCameBeforeIt(t *testing.T) {
+	r := connect(t, time.Minute)
+	limited := scopes()
+	first := priced(limited, 1, 60)
+	r.must(t, first)
+	r.finish(t, first, 1, 60)
+	r.must(t, priced(limited, 1, 30))
+	limited[2].MonthlyBudgetMicroUSD = new(int64(100))
+	if decision := r.must(t, priced(limited, 1, 11)); decision.Refused != Budget {
+		t.Errorf("60 spent, 30 reserved, 11 asked of 100: %+v", decision)
+	}
+	if decision := r.must(t, priced(limited, 1, 10)); decision.Refused != "" {
+		t.Errorf("60 spent, 30 reserved, 10 asked of 100: %+v", decision)
+	}
+}
+
+func TestMonthOfATime(t *testing.T) {
+	r := connect(t, time.Minute)
+	script := redis.NewScript(monthSource + "return month_of(tonumber(ARGV[1]))")
+	for _, text := range []string{
+		"1970-01-01T00:00:00Z", "2024-02-29T23:59:59.999Z", "2024-03-01T00:00:00Z", "2026-02-28T23:59:59.999Z", "2026-03-01T00:00:00Z",
+		"2026-12-31T23:59:59.999Z", "2027-01-01T00:00:00Z", "2100-02-28T12:00:00Z", "2100-03-01T00:00:00Z",
+	} {
+		at, err := time.Parse(time.RFC3339Nano, text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := script.Run(t.Context(), r.client, nil, at.UnixMilli()).Text(); err != nil || got != at.Format("200601") {
+			t.Errorf("%s: %s, %v", text, got, err)
+		}
+	}
+}
+
+// Covers the contract with the control plane, which reads the same example.
+func TestEventsFollowTheContract(t *testing.T) {
+	const contract = "../../../contracts/usage/"
+	compiler := jsonschema.NewCompiler()
+	check := func(part string, value any) {
+		t.Helper()
+		schema, err := compiler.Compile(contract + "usage-event.schema.json" + part)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := schema.Validate(value); err != nil {
+			t.Error(err)
+		}
+	}
+	checkEvent := func(event map[string]any) {
+		t.Helper()
+		check("", event)
+		for _, part := range []string{"attempt", "result"} {
+			text, _ := event[part].(string)
+			value, err := jsonschema.UnmarshalJSON(strings.NewReader(text))
+			if err != nil {
+				t.Fatal(err)
+			}
+			check("#/$defs/"+part, value)
+		}
+	}
+	raw, err := os.ReadFile(contract + "examples/settled.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var example map[string]any
+	if err := json.Unmarshal(raw, &example); err != nil {
+		t.Fatal(err)
+	}
+	checkEvent(example)
+
+	r := connect(t, time.Minute)
+	limited := scopes()
+	attempt := priced(limited, 1, 60)
+	attempt.Attempt.Alias, attempt.Attempt.DeploymentID, attempt.Attempt.PriceVersion, attempt.Attempt.PolicyVersion = "chat", "d_1", 1, 1
+	r.finish(t, attempt, 1, 60)
+	checkEvent(r.events(t, limited[0].ID)[0])
 }
 
 // More use than estimated puts the bucket below zero, and it refills from there.
@@ -196,7 +437,7 @@ func TestTokensUsedBeyondTheEstimateArePaidBack(t *testing.T) {
 	limited[0].TPM = new(int64(6000)) // 100 per second
 	first := request(limited, 1)
 	r.must(t, first)
-	r.finish(t, first, 6500)
+	r.finish(t, first, 6500, 0)
 	decision := r.must(t, request(limited, 1))
 	if decision.Refused != Tokens || decision.RetryAfter < 4*time.Second || decision.RetryAfter > 5100*time.Millisecond {
 		t.Errorf("decision = %+v, want about 5 s", decision)
@@ -221,7 +462,7 @@ func TestOldRequestsDoNotRefillANewLimit(t *testing.T) {
 		if r.must(t, request(lowered, 1000)).Refused == "" {
 			admitted++
 		}
-		r.finish(t, attempt, 0)
+		r.finish(t, attempt, 0, 0)
 	}
 	if admitted != 1 {
 		t.Errorf("%d requests passed a limit for one", admitted)
@@ -238,7 +479,7 @@ func TestOldRequestsDoNotShrinkANewLimit(t *testing.T) {
 	raised[0].TPM = new(int64(60_000_000)) // a thousand per millisecond
 	time.Sleep(50 * time.Millisecond)
 	r.must(t, request(raised, 1))
-	r.finish(t, first, 1500)
+	r.finish(t, first, 1500, 0)
 	if decision := r.must(t, request(raised, 20_000)); decision.Refused != "" {
 		t.Errorf("the bucket was cut to the old size: %+v", decision)
 	}
@@ -250,7 +491,7 @@ func TestAnAdmissionAfterItsCloseIsRefused(t *testing.T) {
 	limited := scopes()
 	limited[0].Concurrency = new(int64(1))
 	late := request(limited, 1)
-	r.finish(t, late, 0)
+	r.end(t, late, nil)
 	if decision := r.must(t, late); decision.Refused == "" {
 		t.Error("an attempt that was given up was admitted")
 	}
@@ -340,16 +581,18 @@ func TestNothingStaysForever(t *testing.T) {
 	first := request(limited, 10)
 	r.must(t, first)
 	check := func() {
-		keys, _ := arguments(first, 0, 0)
-		for _, key := range keys {
+		for _, key := range append(r.keys(t, limited), "closed:"+first.Attempt.Name()) {
 			if ttl := r.client.PTTL(t.Context(), key).Val(); ttl == -1 {
 				t.Errorf("%s never ends", key)
 			}
 		}
 	}
 	check()
-	r.finish(t, first, 20)
+	r.finish(t, first, 20, 0)
 	check()
+	if n := r.client.Exists(t.Context(), "reservation:"+first.Attempt.Name()).Val(); n != 0 {
+		t.Error("the reservation is still there")
+	}
 }
 
 func TestWithoutRedis(t *testing.T) {
@@ -433,13 +676,12 @@ func TestALostAnswerIsNotAskedAgain(t *testing.T) {
 	}
 }
 
-func TestEstimate(t *testing.T) {
-	for _, test := range []struct {
-		bytes        int
-		output, want int64
-	}{{0, 5, 5}, {1, 0, 1}, {3, 0, 1}, {4, 0, 2}, {300, 50, 150}, {3, 1 << 62, 1 + mostTokens}} {
-		if got := Estimate(test.bytes, test.output); got != test.want {
-			t.Errorf("Estimate(%d, %d) = %d, want %d", test.bytes, test.output, got, test.want)
+func TestEstimateInput(t *testing.T) {
+	for request, want := range map[string]int64{
+		"": 0, "a": 1, "abc": 1, "abcd": 2, "AZaz zz": 3, "1234": 4, `{"a":1}`: 7, "@[`{~": 5, "a b\n": 2, "được": 3, "\x7f": 1,
+	} {
+		if got := EstimateInput([]byte(request)); got != want {
+			t.Errorf("EstimateInput(%q) = %d, want %d", request, got, want)
 		}
 	}
 }

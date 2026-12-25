@@ -1,7 +1,9 @@
 -- Checks every limit, then changes every counter. A refused request changes none.
--- KEYS: the reservation, its closed mark, then for each scope: revoked, inflight, rate, tokens.
--- ARGV: the reservation's name, estimated tokens, lease in ms, then for each
--- scope: concurrency, requests per minute, burst, tokens per minute. -1 is no limit.
+-- KEYS: the reservation, its closed mark, the list of reservations by their end, then for each
+-- scope: revoked, inflight, rate, tokens, budget (without its month).
+-- ARGV: the name of the attempt, estimated tokens, estimated cost, lease in ms, the
+-- attempt as JSON, then for each scope: concurrency, requests per minute, burst,
+-- tokens per minute, budget. -1 is no limit.
 -- Returns the reason of a refusal, or "", and the ms until a retry can help. -1 is never.
 --
 -- A bucket stores its level times 60000, so that a limit per minute refills whole
@@ -10,7 +12,8 @@
 local minute = 60000
 local time = redis.call('TIME')
 local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
-local estimate, lease = tonumber(ARGV[2]), tonumber(ARGV[3])
+local month = month_of(now)
+local estimate, cost, lease = tonumber(ARGV[2]), tonumber(ARGV[3]), tonumber(ARGV[4])
 
 -- The gateway gave up waiting, and closed the attempt before this question arrived.
 if redis.call('EXISTS', KEYS[2]) == 1 then return { 'closed', -1 } end
@@ -28,11 +31,12 @@ local function save(key, value, rate, size)
 end
 
 local scopes = {}
-for i = 1, (#KEYS - 2) / 4 do
-  local k, a = 2 + (i - 1) * 4, 3 + (i - 1) * 4
+for i = 1, (#KEYS - 3) / 5 do
+  local k, a = 3 + (i - 1) * 5, 5 + (i - 1) * 5
   scopes[i] = {
-    revoked = KEYS[k + 1], inflight = KEYS[k + 2], rate = KEYS[k + 3], tokens = KEYS[k + 4],
+    revoked = KEYS[k + 1], inflight = KEYS[k + 2], rate = KEYS[k + 3], tokens = KEYS[k + 4], spending = KEYS[k + 5] .. ':' .. month,
     concurrency = tonumber(ARGV[a + 1]), rpm = tonumber(ARGV[a + 2]), burst = tonumber(ARGV[a + 3]), tpm = tonumber(ARGV[a + 4]),
+    budget = tonumber(ARGV[a + 5]),
   }
 end
 
@@ -60,8 +64,17 @@ for _, s in ipairs(scopes) do
   local refusal = s.tpm >= 0 and short('tokens', s.tokens, s.tpm, s.tpm, estimate)
   if refusal then return refusal end
 end
+for _, s in ipairs(scopes) do
+  if s.budget >= 0 then
+    local stored = redis.call('HMGET', s.spending, 'spent', 'reserved')
+    local taken = tonumber(stored[1] or 0) + tonumber(stored[2] or 0)
+    if s.budget == 0 or taken + cost > s.budget then return { 'budget', -1 } end
+  end
+end
 
-redis.call('SET', KEYS[1], ARGV[2], 'PX', lease)
+-- Without an end: only closing may remove it, or its cost would be lost.
+redis.call('HSET', KEYS[1], 'tokens', ARGV[2], 'cost', ARGV[3], 'month', month, 'attempt', ARGV[5])
+redis.call('ZADD', KEYS[3], now + lease, ARGV[1])
 for _, s in ipairs(scopes) do
   if s.concurrency >= 0 then
     redis.call('ZADD', s.inflight, now + lease, ARGV[1])
@@ -69,5 +82,8 @@ for _, s in ipairs(scopes) do
   end
   if s.rpm >= 0 then save(s.rate, level(s.rate, s.rpm, s.burst) - minute, s.rpm, s.burst) end
   if s.tpm >= 0 then save(s.tokens, level(s.tokens, s.tpm, s.tpm) - estimate * minute, s.tpm, s.tpm) end
+  -- Also without a budget, because one can be set in the middle of a month.
+  redis.call('HINCRBY', s.spending, 'reserved', ARGV[3])
+  redis.call('EXPIRE', s.spending, 100 * 86400)
 end
 return { '', 0 }

@@ -495,7 +495,7 @@ public sealed class RoutingTests(RoutingDatabase database) : IClassFixture<Routi
             RevokedAt = revoked,
             Aliases = ["chat-default", "chat-large", "left-the-routing", "not-for-this-tenant"],
         };
-        Limit Limit(Scope scope, string of, string tenant, long? rpm = null, long? burst = null, long? tpm = null, long? concurrency = null) => new()
+        Limit Limit(Scope scope, string of, string tenant, long? rpm = null, long? burst = null, long? tpm = null, long? concurrency = null, long? budget = null) => new()
         {
             TenantId = tenant,
             ScopeType = scope,
@@ -504,6 +504,7 @@ public sealed class RoutingTests(RoutingDatabase database) : IClassFixture<Routi
             Burst = burst,
             Tpm = tpm,
             Concurrency = concurrency,
+            MonthlyBudgetMicroUsd = budget,
         };
         Deployment Model(string name, string provider, string url, string credential) => new(name, provider, "eu", url, "model-1", credential, "zero", 128_000,
             RoutingRules.Capabilities[provider], new Price(1_000_000, 4_000_000) { Version = 7 });
@@ -522,9 +523,9 @@ public sealed class RoutingTests(RoutingDatabase database) : IClassFixture<Routi
             // In the wrong order, and with limits of everything that is left out.
             [Limit(Scope.Key, id, "t_acme", concurrency: 0), Limit(Scope.Key, "k_revoked", "t_acme", 1), Limit(Scope.Key, "k_expired", "t_acme", 1),
                 Limit(Scope.Key, "k_paused_project", "t_acme", 1), Limit(Scope.Key, "k_paused_tenant", "t_paused", 1),
-                Limit(Scope.Project, "p_empty", "t_acme"), Limit(Scope.Project, "p_app", "t_acme", rpm: 300, tpm: 100_000),
+                Limit(Scope.Project, "p_empty", "t_acme"), Limit(Scope.Project, "p_app", "t_acme", rpm: 300, tpm: 100_000, budget: 100_000_000),
                 Limit(Scope.Project, "p_paused", "t_acme", 1), Limit(Scope.Project, "p_other", "t_paused", 1),
-                Limit(Scope.Tenant, "t_paused", "t_paused", 1), Limit(Scope.Tenant, "t_acme", "t_acme", 600, 1000, 200_000, 50)]), time);
+                Limit(Scope.Tenant, "t_paused", "t_paused", 1), Limit(Scope.Tenant, "t_acme", "t_acme", 600, 1000, 200_000, 50, 500_000_000)]), time);
         var actual = JsonNode.Parse(snapshot.ToJson())!;
 
         var file = Repository.PathTo("contracts/snapshot/examples/compiled.json");

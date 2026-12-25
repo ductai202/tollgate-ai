@@ -17,6 +17,8 @@ public sealed class ControlPlaneDb(DbContextOptions<ControlPlaneDb> options) : D
     public DbSet<ApiKey> ApiKeys => Set<ApiKey>();
     public DbSet<Limit> Limits => Set<Limit>();
     public DbSet<OutboxMessage> Outbox => Set<OutboxMessage>();
+    public DbSet<UsageEntry> UsageEntries => Set<UsageEntry>();
+    public DbSet<UsageReject> UsageRejects => Set<UsageReject>();
     public DbSet<AuditEvent> AuditEvents => Set<AuditEvent>();
     public DbSet<RoutingDraft> RoutingDrafts => Set<RoutingDraft>();
     public DbSet<PolicyVersion> PolicyVersions => Set<PolicyVersion>();
@@ -56,6 +58,24 @@ public sealed class ControlPlaneDb(DbContextOptions<ControlPlaneDb> options) : D
         RequireTransaction();
         await Database.ExecuteSqlAsync(
             $"SELECT set_config('app.relay', 'on', true), set_config('idle_in_transaction_session_timeout', '30s', true)", cancel);
+    }
+
+    /// <summary>
+    /// Lets the current transaction read the ledger of all tenants and add to it, and work with rejected events.
+    /// As for the relay, PostgreSQL ends the transaction if this process disappears.
+    /// </summary>
+    public async Task UseLedgerAsync(CancellationToken cancel)
+    {
+        RequireTransaction();
+        await Database.ExecuteSqlAsync(
+            $"SELECT set_config('app.ledger', 'on', true), set_config('idle_in_transaction_session_timeout', '30s', true)", cancel);
+    }
+
+    /// <summary>Takes a lock that ends with the transaction. False if someone else has it.</summary>
+    public async Task<bool> TryLockAsync(long id, CancellationToken cancel)
+    {
+        RequireTransaction();
+        return (await Database.SqlQuery<bool>($"SELECT pg_try_advisory_xact_lock({id}) AS \"Value\"").ToListAsync(cancel)).Single();
     }
 
     /// <summary>
@@ -161,6 +181,33 @@ public sealed class ControlPlaneDb(DbContextOptions<ControlPlaneDb> options) : D
             e.Property(x => x.Payload).HasColumnType("jsonb");
             // The relay asks twice a second, and almost every row is already sent.
             e.HasIndex(x => x.Id).HasDatabaseName("IX_outbox_unsent").HasFilter("sent_at IS NULL");
+        });
+        modelBuilder.Entity<UsageEntry>(e =>
+        {
+            e.ToTable("usage_entries", t =>
+            {
+                t.HasCheckConstraint("ck_usage_entries_kind", $"kind IN ('{UsageEntry.Settlement}', '{UsageEntry.UncertainHold}', '{UsageEntry.Adjustment}')");
+                t.HasCheckConstraint("ck_usage_entries_basis", $"basis IN ('{UsageEntry.Estimated}', '{UsageEntry.ProviderReported}', '{UsageEntry.Reconciled}')");
+                t.HasCheckConstraint("ck_usage_entries_attempt", "attempt_no >= 1 AND sequence >= 0");
+                t.HasCheckConstraint("ck_usage_entries_month", "month ~ '^[0-9]{6}$'");
+                // An adjustment holds a difference, which can be below zero.
+                t.HasCheckConstraint("ck_usage_entries_amounts", $"kind = '{UsageEntry.Adjustment}' OR (estimated_input_tokens >= 0 " +
+                    "AND estimated_output_tokens >= 0 AND input_tokens >= 0 AND output_tokens >= 0 AND cost_micro_usd >= 0)");
+            });
+            e.Property(x => x.Id).UseIdentityAlwaysColumn();
+            e.HasIndex(x => new { x.RequestId, x.AttemptNo, x.Kind, x.Sequence }).IsUnique();
+            // One attempt, one charge: also when a settlement and an uncertain hold arrive for it (INV-05).
+            e.HasIndex(x => new { x.RequestId, x.AttemptNo }).IsUnique()
+                .HasDatabaseName("IX_usage_entries_one_charge").HasFilter($"kind <> '{UsageEntry.Adjustment}'");
+            e.HasIndex(x => new { x.TenantId, x.Month });
+            e.HasQueryFilter(x => x.TenantId == tenantId);
+        });
+        modelBuilder.Entity<UsageReject>(e =>
+        {
+            e.ToTable("usage_rejects");
+            e.HasKey(x => x.StreamId);
+            // Not jsonb, which refuses some characters and does not keep the order.
+            e.Property(x => x.Fields).HasColumnType("json");
         });
         modelBuilder.Entity<AuditEvent>(e =>
         {

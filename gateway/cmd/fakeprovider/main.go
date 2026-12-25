@@ -16,6 +16,11 @@ func main() {
 		address = "127.0.0.1:9090"
 	}
 	log.Print("fake provider starting")
-	server := &http.Server{Addr: address, Handler: &fakeprovider.Provider{}, ReadHeaderTimeout: 5 * time.Second}
+	provider := &fakeprovider.Provider{}
+	counted := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		log.Print("provider call") // the whole-system test compares these with the ledger
+		provider.ServeHTTP(w, r)
+	})
+	server := &http.Server{Addr: address, Handler: counted, ReadHeaderTimeout: 5 * time.Second}
 	log.Fatal(server.ListenAndServe())
 }

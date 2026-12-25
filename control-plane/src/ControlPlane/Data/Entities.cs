@@ -79,6 +79,8 @@ public sealed class Limit : ITenantOwned, IVersioned, IPolicyInput
     public long? Burst { get; set; }
     public long? Tpm { get; set; }
     public long? Concurrency { get; set; }
+    /// <summary>For one month in UTC. The gateway blocks a tenant without one. Projects and keys do not need it.</summary>
+    public long? MonthlyBudgetMicroUsd { get; set; }
     public long RowVersion { get; set; } = 1;
 }
 
@@ -91,6 +93,51 @@ public sealed class OutboxMessage
     public required string Payload { get; init; }
     public required DateTimeOffset CreatedAt { get; init; }
     public DateTimeOffset? SentAt { get; init; }
+}
+
+/// <summary>
+/// One charge for one attempt, or a correction of it. Rows are never changed, so the sum of all rows is the current cost.
+/// The IDs are not foreign keys: what was spent must be stored, even if something else is wrong.
+/// </summary>
+public sealed class UsageEntry : ITenantOwned
+{
+    public const string Settlement = "settlement", UncertainHold = "uncertain_hold", Adjustment = "adjustment";
+    public const string Estimated = "estimated", ProviderReported = "provider_reported", Reconciled = "reconciled";
+    public long Id { get; init; }
+    public required string TenantId { get; init; }
+    public required string ProjectId { get; init; }
+    public required string ApiKeyId { get; init; }
+    public required string RequestId { get; init; }
+    public required int AttemptNo { get; init; }
+    public required string Kind { get; init; }
+    /// <summary>0 for the charge.</summary>
+    public int Sequence { get; init; }
+    /// <summary>Where the numbers come from.</summary>
+    public required string Basis { get; init; }
+    public required string Outcome { get; init; }
+    public required string Alias { get; init; }
+    public required string DeploymentId { get; init; }
+    public required long PriceVersion { get; init; }
+    public required long PolicyVersion { get; init; }
+    public required long EstimatedInputTokens { get; init; }
+    public required long EstimatedOutputTokens { get; init; }
+    public required long InputTokens { get; init; }
+    public required long OutputTokens { get; init; }
+    public required long CostMicroUsd { get; init; }
+    /// <summary>The budget month, for example 202612. <see cref="OccurredAt"/> can already be in the next one.</summary>
+    public required string Month { get; init; }
+    public required DateTimeOffset OccurredAt { get; init; }
+    public required DateTimeOffset RecordedAt { get; init; }
+}
+
+/// <summary>A usage event that could not be stored in the ledger. Someone has to look at it.</summary>
+public sealed class UsageReject
+{
+    public required string StreamId { get; init; }
+    /// <summary>JSON: a list of names and values, as they were in the stream.</summary>
+    public required string Fields { get; init; }
+    public required string Reason { get; init; }
+    public required DateTimeOffset RecordedAt { get; init; }
 }
 
 public sealed class AuditEvent

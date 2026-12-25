@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ductai202/tollgate-ai/contracts/usage/usage-event.schema.json",
+  "title": "Usage event",
+  "description": "One closed attempt. It is an entry of the Redis stream `usage-events`, where every field is a string. `attempt` and `result` hold JSON. The script that changes the counters writes it, and the control plane stores it once in the ledger.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["v", "attempt", "result", "cost_micro_usd", "month", "at_ms"],
+  "properties": {
+    "v": { "const": "1" },
+    "attempt": { "type": "string", "contentMediaType": "application/json", "contentSchema": { "$ref": "#/$defs/attempt" } },
+    "result": { "type": "string", "contentMediaType": "application/json", "contentSchema": { "$ref": "#/$defs/result" } },
+    "cost_micro_usd": { "type": "string", "pattern": "^[0-9]{1,16}$", "description": "The whole cost of the attempt, rounded up once." },
+    "month": { "type": "string", "pattern": "^[0-9]{4}(0[1-9]|1[0-2])$", "description": "The budget month, in UTC, in which the attempt was reserved." },
+    "at_ms": { "type": "string", "pattern": "^[0-9]{1,15}$", "description": "When the attempt was closed, in ms since 1970, by the clock of Redis." }
+  },
+  "$defs": {
+    "id": { "type": "string", "pattern": "^[a-z0-9_]{1,64}$" },
+    "count": { "type": "integer", "minimum": 0, "maximum": 1000000000000 },
+    "attempt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["request_id", "attempt_no", "tenant_id", "project_id", "api_key_id", "alias", "deployment_id", "price_version", "policy_version", "estimated_input_tokens", "estimated_output_tokens"],
+      "properties": {
+        "request_id": { "$ref": "#/$defs/id" },
+        "attempt_no": { "type": "integer", "minimum": 1 },
+        "tenant_id": { "$ref": "#/$defs/id" },
+        "project_id": { "$ref": "#/$defs/id" },
+        "api_key_id": { "$ref": "#/$defs/id" },
+        "alias": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$" },
+        "deployment_id": { "$ref": "#/$defs/id" },
+        "price_version": { "type": "integer", "minimum": 1 },
+        "policy_version": { "type": "integer", "minimum": 1 },
+        "estimated_input_tokens": { "$ref": "#/$defs/count" },
+        "estimated_output_tokens": { "$ref": "#/$defs/count" }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "basis", "outcome", "input_tokens", "output_tokens"],
+      "properties": {
+        "kind": { "enum": ["settlement", "uncertain_hold"], "description": "`uncertain_hold`: nobody knows what the provider did, so the estimate is charged in full." },
+        "basis": { "enum": ["provider_reported", "estimated"] },
+        "outcome": { "enum": ["completed", "provider_error", "partial", "deadline", "client_cancelled", "client_stalled", "shutdown", "panic"] },
+        "input_tokens": { "$ref": "#/$defs/count" },
+        "output_tokens": { "$ref": "#/$defs/count" }
+      }
+    }
+  }
+}

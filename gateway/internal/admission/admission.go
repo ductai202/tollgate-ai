@@ -5,10 +5,12 @@ package admission
 import (
 	"context"
 	_ "embed"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"net"
 	"net/url"
+	"strconv"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -27,19 +29,22 @@ const (
 	Concurrency Reason = "concurrency"
 	Rate        Reason = "rate"
 	Tokens      Reason = "tokens"
+	Budget      Reason = "budget"
 )
 
 // mostTokens keeps the scripts inside the whole numbers that Lua can hold.
 const mostTokens = 1e10
 
 var (
+	//go:embed month.lua
+	monthSource string
 	//go:embed admit.lua
 	admitSource string
 	//go:embed close.lua
 	closeSource string
 
-	admitScript = redis.NewScript(admitSource)
-	closeScript = redis.NewScript(closeSource)
+	admitScript = redis.NewScript(monthSource + admitSource)
+	closeScript = redis.NewScript(monthSource + closeSource)
 )
 
 // ErrNotAsked means that Redis never received the question, so nothing was reserved.
@@ -47,10 +52,51 @@ var ErrNotAsked = errors.New("admission: Redis cannot be reached")
 
 // Request is one attempt to call a provider.
 type Request struct {
-	ID     string
-	Scopes []policy.Limit // every scope the request counts against, with or without limits
-	Tokens int64          // estimated
+	Attempt Attempt
+	Scopes  []policy.Limit // every scope the request counts against, with or without limits
+	Cost    int64          // in micro-USD, for the estimated tokens
 }
+
+// MostTokens is the largest count in a usage event. A client may ask for any
+// output, and a sum of a month must stay below 2^63.
+const MostTokens = 1_000_000_000_000
+
+// Attempt is what the ledger must know about an attempt. Redis keeps it, because
+// the gateway may be gone when the attempt is closed. See contracts/usage.
+type Attempt struct {
+	RequestID     string `json:"request_id"`
+	Number        int    `json:"attempt_no"`
+	TenantID      string `json:"tenant_id"`
+	ProjectID     string `json:"project_id"`
+	KeyID         string `json:"api_key_id"`
+	Alias         string `json:"alias"`
+	DeploymentID  string `json:"deployment_id"`
+	PriceVersion  int64  `json:"price_version"`
+	PolicyVersion int64  `json:"policy_version"`
+	InputTokens   int64  `json:"estimated_input_tokens"`
+	OutputTokens  int64  `json:"estimated_output_tokens"`
+}
+
+// Name identifies the attempt in Redis.
+func (a Attempt) Name() string { return a.RequestID + ":" + strconv.Itoa(a.Number) }
+
+// Result is how a charged attempt ended.
+type Result struct {
+	Kind         string `json:"kind"`
+	Basis        string `json:"basis"`
+	Outcome      string `json:"outcome"`
+	InputTokens  int64  `json:"input_tokens"`
+	OutputTokens int64  `json:"output_tokens"`
+	Cost         int64  `json:"-"` // in micro-USD. The script adds it to the event
+}
+
+// The kinds and bases of the ledger. See docs/architecture/data-model.md.
+const (
+	Settlement       = "settlement"
+	UncertainHold    = "uncertain_hold"
+	ProviderReported = "provider_reported"
+	Estimated        = "estimated"
+)
 
 // Decision is the answer to a request. An empty reason means admitted.
 type Decision struct {
@@ -59,10 +105,20 @@ type Decision struct {
 	RetryAfter time.Duration
 }
 
-// Estimate gives the tokens to reserve before the real number is known.
-func Estimate(requestBytes int, maxOutput int64) int64 {
+// EstimateInput gives the input tokens to reserve before the real number is known.
+// Digits and ASCII symbols are often a token each. Other text has at least 3 bytes
+// per token, in what was measured. See ADR-0012.
+func EstimateInput(request []byte) int64 {
 	const bytesPerToken = 3
-	return int64(requestBytes+bytesPerToken-1)/bytesPerToken + min(maxOutput, mostTokens)
+	var single, other int64
+	for _, b := range request {
+		if b > ' ' && b < 0x7f && (b|0x20 < 'a' || b|0x20 > 'z') {
+			single++
+		} else {
+			other++
+		}
+	}
+	return single + (other+bytesPerToken-1)/bytesPerToken
 }
 
 // Redis keeps the counters.
@@ -105,7 +161,25 @@ func Connect(address string, insecure bool, password func() (string, error), lea
 // Admit reserves the request, or says why not. After any error but ErrNotAsked,
 // the request may have been reserved, so the caller must still close it.
 func (r *Redis) Admit(ctx context.Context, request Request) (Decision, error) {
-	keys, args := arguments(request, min(request.Tokens, mostTokens), r.lease)
+	attempt, err := json.Marshal(request.Attempt)
+	if err != nil {
+		return Decision{}, fmt.Errorf("%w: %w", ErrNotAsked, err)
+	}
+	name := request.Attempt.Name()
+	keys := []string{"reservation:" + name, "closed:" + name, "reservations:expiry"}
+	args := []any{name, tokens(request.Attempt.InputTokens, request.Attempt.OutputTokens), request.Cost, r.lease.Milliseconds(), attempt}
+	for _, s := range request.Scopes {
+		scope := s.Scope + ":" + s.ID
+		keys = append(keys, "revoked:"+scope, "inflight:"+scope, "rate:"+scope, "tokens:"+scope, "budget:"+scope)
+		burst, budget := s.Burst, orNone(s.MonthlyBudgetMicroUSD)
+		if burst == nil {
+			burst = s.RPM
+		}
+		if s.Scope == "tenant" {
+			budget = max(budget, 0) // a tenant without a budget may spend nothing
+		}
+		args = append(args, orNone(s.Concurrency), orNone(s.RPM), orNone(burst), orNone(s.TPM), budget)
+	}
 	reply, err := admitScript.Run(ctx, r.client, keys, args...).Slice()
 	if dial, ok := errors.AsType[*net.OpError](err); (ok && dial.Op == "dial") || errors.Is(err, redis.ErrPoolTimeout) {
 		return Decision{}, fmt.Errorf("%w: %w", ErrNotAsked, err)
@@ -124,10 +198,29 @@ func (r *Redis) Admit(ctx context.Context, request Request) (Decision, error) {
 	return Decision{Refused: Reason(reason), RetryAfter: time.Duration(max(wait, 0)) * time.Millisecond}, nil
 }
 
-// Close ends a reservation with the tokens that were really used. A negative
-// number keeps the estimate. Closing twice, or without a reservation, does nothing.
-func (r *Redis) Close(ctx context.Context, request Request, used int64) error {
-	keys, args := arguments(request, min(used, mostTokens), r.lease)
+// Close ends a reservation and writes the usage event. A nil result means that the
+// provider did nothing, so nothing is charged. Closing twice does nothing.
+func (r *Redis) Close(ctx context.Context, request Request, result *Result) error {
+	attempt, err := json.Marshal(request.Attempt)
+	if err != nil {
+		return fmt.Errorf("admission: %w", err)
+	}
+	var used, cost int64
+	var document []byte
+	if result != nil {
+		used, cost = tokens(result.InputTokens, result.OutputTokens), result.Cost
+		if document, err = json.Marshal(result); err != nil {
+			return fmt.Errorf("admission: %w", err)
+		}
+	}
+	name := request.Attempt.Name()
+	keys := []string{"reservation:" + name, "reservations:expiry", "closed:" + name, "usage-events"}
+	args := []any{name, used, cost, attempt, document}
+	for _, s := range request.Scopes {
+		scope := s.Scope + ":" + s.ID
+		keys = append(keys, "inflight:"+scope, "tokens:"+scope, "budget:"+scope)
+		args = append(args, orNone(s.TPM))
+	}
 	if err := closeScript.Run(ctx, r.client, keys, args...).Err(); err != nil {
 		return fmt.Errorf("admission: %w", err)
 	}
@@ -137,20 +230,7 @@ func (r *Redis) Close(ctx context.Context, request Request, used int64) error {
 // Disconnect closes all connections.
 func (r *Redis) Disconnect() error { return r.client.Close() }
 
-func arguments(request Request, tokens int64, lease time.Duration) ([]string, []any) {
-	keys := []string{"reservation:" + request.ID, "closed:" + request.ID}
-	args := []any{request.ID, tokens, lease.Milliseconds()}
-	for _, s := range request.Scopes {
-		name := s.Scope + ":" + s.ID
-		keys = append(keys, "revoked:"+name, "inflight:"+name, "rate:"+name, "tokens:"+name)
-		burst := s.Burst
-		if burst == nil {
-			burst = s.RPM
-		}
-		args = append(args, orNone(s.Concurrency), orNone(s.RPM), orNone(burst), orNone(s.TPM))
-	}
-	return keys, args
-}
+func tokens(input, output int64) int64 { return min(input, mostTokens) + min(output, mostTokens) }
 
 func orNone(limit *int64) int64 {
 	if limit == nil {

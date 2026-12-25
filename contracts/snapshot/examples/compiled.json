@@ -22,13 +22,15 @@
       "rpm": 600,
       "burst": 1000,
       "tpm": 200000,
-      "concurrency": 50
+      "concurrency": 50,
+      "monthly_budget_micro_usd": 500000000
     },
     {
       "scope": "project",
       "id": "p_app",
       "rpm": 300,
-      "tpm": 100000
+      "tpm": 100000,
+      "monthly_budget_micro_usd": 100000000
     },
     {
       "scope": "key",

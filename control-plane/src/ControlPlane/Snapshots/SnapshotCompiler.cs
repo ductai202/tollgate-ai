@@ -23,7 +23,8 @@ public sealed record SnapshotLimit(string Scope, string Id,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? Rpm,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? Burst,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? Tpm,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? Concurrency);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? Concurrency,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? MonthlyBudgetMicroUsd);
 
 public sealed record SnapshotTenant(string Id, IReadOnlyList<string> AllowedRegions, IReadOnlyList<string> AllowedRetention);
 
@@ -50,7 +51,7 @@ public static class SnapshotCompiler
         var usable = keys.Select(k => (k.TenantId, k.Id)).ToHashSet();
         var limits =
             from limit in input.Limits
-            where (limit.Rpm ?? limit.Burst ?? limit.Tpm ?? limit.Concurrency) is not null
+            where (limit.Rpm ?? limit.Burst ?? limit.Tpm ?? limit.Concurrency ?? limit.MonthlyBudgetMicroUsd) is not null
                 && tenants.ContainsKey(limit.TenantId)
                 && limit.ScopeType switch
                 {
@@ -59,7 +60,8 @@ public static class SnapshotCompiler
                     _ => limit.ScopeId == limit.TenantId,
                 }
             orderby limit.ScopeType, limit.ScopeId
-            select new SnapshotLimit(SnakeCase.From(limit.ScopeType.ToString()), limit.ScopeId, limit.Rpm, limit.Burst, limit.Tpm, limit.Concurrency);
+            select new SnapshotLimit(SnakeCase.From(limit.ScopeType.ToString()), limit.ScopeId, limit.Rpm, limit.Burst, limit.Tpm,
+                limit.Concurrency, limit.MonthlyBudgetMicroUsd);
 
         return new Snapshot(1, input.Version, input.ChangedAt, keys, [.. limits],
             [.. tenants.Values.OrderBy(t => t.Id).Select(t => new SnapshotTenant(t.Id, t.AllowedRegions, t.AllowedRetention))],

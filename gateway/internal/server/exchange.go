@@ -97,11 +97,11 @@ func (ex *exchange) record(operation string, started time.Time) {
 		attributes = append(attributes, slog.Int("provider_status", ex.providerStatus))
 	}
 	if ex.reserved != nil {
-		attributes = append(attributes, slog.Int64("estimated_tokens", ex.reserved.Tokens))
+		attributes = append(attributes, slog.Int64("estimated_input_tokens", ex.reserved.Attempt.InputTokens),
+			slog.Int64("estimated_cost_micro_usd", ex.reserved.Cost))
 	}
-	if ex.usage != nil {
-		attributes = append(attributes,
-			slog.Int64("prompt_tokens", ex.usage.PromptTokens), slog.Int64("completion_tokens", ex.usage.CompletionTokens))
+	if input, output, ok := ex.usage.Counts(); ok {
+		attributes = append(attributes, slog.Int64("prompt_tokens", input), slog.Int64("completion_tokens", output))
 	}
 	for _, a := range attributes {
 		if a.Key != "trace_id" {

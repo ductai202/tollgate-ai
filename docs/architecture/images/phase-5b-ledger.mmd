@@ -1,0 +1,18 @@
+sequenceDiagram
+  autonumber
+  participant G as Gateway
+  participant R as Redis
+  participant U as UsageRecorder
+  participant D as PostgreSQL
+  G->>R: admit.lua: reserve the highest cost, if the budget covers it
+  G->>G: Call the provider
+  G->>R: close.lua: reserved −estimate, spent +real cost, add one event
+  Note over R: All three happen, or none
+  loop About twice a second
+    U->>D: Begin, and take the lock
+    U->>R: Read up to 500 events
+    U->>D: Insert them. An attempt that is already there is skipped
+    U->>D: Commit
+    U->>R: Delete these events
+  end
+  Note over U,D: A crash before the commit: the events are still in Redis.<br/>A crash after it: they come again, and are skipped.

@@ -39,7 +39,7 @@ public sealed class MigrationTests(PostgresServer server)
             return SnapshotCompiler.Compile(await SnapshotReader.ReadAsync(db, CancellationToken.None), DateTimeOffset.UtcNow);
         }
 
-        await MigrateAsync(owner, "Limits");
+        await MigrateAsync(owner, "Ledger");
         var upgraded = await Compile();
         Assert.Equal("k_old", Assert.Single(upgraded.Keys).Id);
         Assert.Empty(upgraded.Limits);
@@ -50,11 +50,42 @@ public sealed class MigrationTests(PostgresServer server)
         Assert.Equal(5, Assert.Single((await Compile()).Limits).Rpm);
 
         await MigrateAsync(owner, "Policy");
-        await MigrateAsync(owner, "Limits");
+        await MigrateAsync(owner, "Ledger");
         var again = await Compile();
         Assert.Equal("k_old", Assert.Single(again.Keys).Id);
         Assert.Empty(again.Limits);
         Assert.True(again.Version > upgraded.Version); // the limits disappeared, so gateways must notice
+    }
+
+    [Fact]
+    public async Task Limits_from_phase_5a_survive_and_a_used_ledger_is_never_dropped()
+    {
+        var owner = await server.CreateDatabaseAsync("upgrade_ledger");
+        await MigrateAsync(owner, "Limits");
+        await AddOldDataAsync(owner);
+        await Sql.RunAsync(owner, """
+            SELECT set_config('app.tenant_id', 't_old', false);
+            INSERT INTO limits (tenant_id, scope_type, scope_id, rpm, row_version) VALUES ('t_old', 'tenant', 't_old', 5, 1);
+            """);
+        Task<List<string>> Limits(string columns) =>
+            Sql.ReadAsync(owner, $"SELECT {columns} FROM set_config('app.tenant_id', 't_old', false) s CROSS JOIN limits WHERE s IS NOT NULL");
+        Task<List<string>> Version() => Sql.ReadAsync(owner, "SELECT version FROM policy_counter");
+
+        await MigrateAsync(owner, "Ledger");
+        Assert.Equal(["5 none"], await Limits("rpm || ' ' || coalesce(monthly_budget_micro_usd::text, 'none')"));
+        var before = await Version();
+        await MigrateAsync(owner, "Limits");
+        Assert.Equal(["5"], await Limits("rpm"));
+        Assert.NotEqual(before, await Version()); // the budgets disappeared, so gateways must notice
+        await MigrateAsync(owner, "Ledger");
+
+        await Sql.RunAsync(owner, """
+            SELECT set_config('app.ledger', 'on', false);
+            INSERT INTO usage_rejects (stream_id, fields, reason, recorded_at) VALUES ('1-1', '[]', 'x', now());
+            """);
+        var refused = await Assert.ThrowsAsync<Npgsql.PostgresException>(() => MigrateAsync(owner, "Limits"));
+        Assert.Contains("ledger", refused.MessageText, StringComparison.Ordinal);
+        Assert.Equal(["1"], await Sql.ReadAsync(owner, "SELECT count(*) FROM set_config('app.ledger', 'on', false) s CROSS JOIN usage_rejects WHERE s IS NOT NULL"));
     }
 
     [Fact]
@@ -63,7 +94,7 @@ public sealed class MigrationTests(PostgresServer server)
         var owner = await server.CreateDatabaseAsync("upgrade");
         await MigrateAsync(owner, "Identity");
         await AddOldDataAsync(owner);
-        await MigrateAsync(owner, "Limits");
+        await MigrateAsync(owner, "Ledger");
 
         await using (var db = Open(owner.Replace("tollgate_owner", "tollgate_app", StringComparison.Ordinal)))
         {
@@ -74,7 +105,7 @@ public sealed class MigrationTests(PostgresServer server)
         }
 
         await MigrateAsync(owner, "Identity");
-        await MigrateAsync(owner, "Limits");
+        await MigrateAsync(owner, "Ledger");
         await Sql.RunAsync(owner, """
             SELECT set_config('app.platform', 'on', false);
             INSERT INTO audit_events (id, tenant_id, actor_issuer, actor_subject, action, target, changes, occurred_at)

@@ -1,0 +1,31 @@
+flowchart LR
+  admin["Administrator"] -->|"monthly budgets"| api["LimitEndpoints"]
+  reader["Anyone in the tenant"] -->|"GET …/usage"| report["Usage report"]
+  subgraph gw["Every gateway (Go)"]
+    server["server.chat"] --> gate["admission.Redis"]
+  end
+  subgraph redis["Redis"]
+    budget["budget: spent, reserved<br/>per scope and month"]
+    reservation["reservation:…<br/>one per open attempt"]
+    stream["usage-events<br/>stream"]
+  end
+  gate -->|"admit.lua:<br/>spent + reserved + this ≤ budget"| budget
+  gate --> reservation
+  gate -->|"close.lua:<br/>real cost and one event,<br/>in one step"| stream
+  server -->|"only if reserved"| provider["Provider"]
+  subgraph cp["Control plane (.NET)"]
+    api
+    recorder["UsageRecorder<br/>one at a time"]
+    report
+  end
+  stream -->|"read, delete after commit"| recorder
+  subgraph pg["PostgreSQL"]
+    ledger[("usage_entries<br/>one charge per attempt,<br/>append-only")]
+    limits[("limits")]
+  end
+  recorder --> ledger
+  api --> limits
+  limits -->|"snapshot"| server
+  ledger --> report
+  classDef guard fill:#dbeafe,stroke:#1d4ed8,color:#0b1b3f
+  class gate,recorder,ledger,budget guard

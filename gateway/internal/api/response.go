@@ -68,11 +68,19 @@ type ToolCallDelta struct {
 	} `json:"function"`
 }
 
-// Usage is the token count reported by the provider.
+// Usage is the token count reported by the provider. A count that it left out is nil.
 type Usage struct {
-	PromptTokens            int64          `json:"prompt_tokens"`
-	CompletionTokens        int64          `json:"completion_tokens"`
+	PromptTokens            *int64         `json:"prompt_tokens,omitzero"`
+	CompletionTokens        *int64         `json:"completion_tokens,omitzero"`
 	TotalTokens             int64          `json:"total_tokens"`
 	PromptTokensDetails     jsontext.Value `json:"prompt_tokens_details,omitzero"`
 	CompletionTokensDetails jsontext.Value `json:"completion_tokens_details,omitzero"`
+}
+
+// Counts returns the numbers to charge for, and false if one is missing or impossible.
+func (u *Usage) Counts() (input, output int64, ok bool) {
+	if u == nil || u.PromptTokens == nil || u.CompletionTokens == nil || *u.PromptTokens < 0 || *u.CompletionTokens < 0 {
+		return 0, 0, false
+	}
+	return *u.PromptTokens, *u.CompletionTokens, true
 }

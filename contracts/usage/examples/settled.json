@@ -1,0 +1,8 @@
+{
+  "v": "1",
+  "attempt": "{\"request_id\":\"req_example\",\"attempt_no\":1,\"tenant_id\":\"t_dev\",\"project_id\":\"p_dev\",\"api_key_id\":\"k_dev\",\"alias\":\"chat-default\",\"deployment_id\":\"d_fake\",\"price_version\":3,\"policy_version\":7,\"estimated_input_tokens\":40,\"estimated_output_tokens\":1024}",
+  "result": "{\"kind\":\"settlement\",\"basis\":\"provider_reported\",\"outcome\":\"completed\",\"input_tokens\":25,\"output_tokens\":110}",
+  "cost_micro_usd": "1250",
+  "month": "202612",
+  "at_ms": "1798243200000"
+}

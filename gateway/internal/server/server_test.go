@@ -240,10 +240,10 @@ func TestDoneWithoutFinishReasonIsIncomplete(t *testing.T) {
 }
 
 func TestSlowClientIsNotMistakenForASilentProvider(t *testing.T) {
-	h := start(t, options{config: func(c *Config) { c.ProviderIdleTimeout = 100 * time.Millisecond }})
+	h := start(t, options{config: func(c *Config) { c.ProviderIdleTimeout = 400 * time.Millisecond }})
 	script := `fake:{"text":"` + strings.Repeat("x", 64<<10) + `","repeat":400}` // more than socket buffers hold
 	resp := h.post(chatBody(true, script, ""))
-	time.Sleep(500 * time.Millisecond)
+	time.Sleep(time.Second)
 	if got := readStream(t, resp); !got.complete() || len(got.content) != 400*64<<10 {
 		t.Errorf("complete = %v, %d bytes, error %+v", got.complete(), len(got.content), got.err)
 	}

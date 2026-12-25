@@ -26,7 +26,7 @@ Authentication is `Authorization: Bearer tgw_<key id>_<secret>`. The key ID find
 | `model` | Required. Must be an alias the key may use |
 | `messages` | Roles `system`, `developer`, `user`, `assistant`, `tool`. Content is a string or text parts |
 | `stream`, `stream_options.include_usage` | Supported |
-| `max_completion_tokens` | Supported. The alias default applies if absent, and the response headers show the value used |
+| `max_completion_tokens` | Supported. The alias default applies if absent, and the response headers show the value used. More than the context window of the model is refused with 400 |
 | `max_tokens` | Accepted as the older name. Sending both is an error |
 | `stop`, `tools` (functions), `tool_choice`, `parallel_tool_calls` | Supported, subject to capability |
 | `temperature`, `top_p`, `seed`, `frequency_penalty`, `presence_penalty` | Subject to capability |
@@ -177,6 +177,6 @@ Values are illustrative. The snapshot contains key hashes and policy, but never 
 
 ## Admin API
 
-Versioned under `/admin/v1`, described in [`admin.v1.json`](../../contracts/openapi/admin.v1.json). Today it covers tenants, members, projects, keys, limits, routing, policy versions, and audit events. Usage follows in Phase 5b.
+Versioned under `/admin/v1`, described in [`admin.v1.json`](../../contracts/openapi/admin.v1.json). Today it covers tenants, members, projects, keys, limits, usage, routing, policy versions, and audit events.
 
 Updates require `If-Match` to prevent lost changes. A repeated create gives 409, because names are unique. The [Phase 4 design](control-plane.md) has the rules.

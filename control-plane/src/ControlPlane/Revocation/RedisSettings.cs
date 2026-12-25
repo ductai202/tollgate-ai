@@ -24,10 +24,10 @@ public static class RedisSettings
         }
         options.AbortOnConnectFail = false; // start without Redis, and connect when it is there
         options.ReconnectRetryPolicy = new LinearRetry(1000);
-        // A command that waits for a connection could be sent after newer ones. The relay repeats it instead.
+        // A command that waits for a connection could be sent after newer ones. The workers repeat it instead.
         options.BacklogPolicy = BacklogPolicy.FailFast;
-        // The library asks the server about itself when it connects. The relay does not need the answers,
-        // so its Redis user needs no rights for administration.
+        // The library asks the server about itself when it connects. The workers do not need the answers,
+        // so their Redis user needs no rights for administration.
         options.CommandMap = CommandMap.Create(["CLIENT", "CONFIG", "INFO", "CLUSTER", "SUBSCRIBE"], available: false);
         options.TieBreaker = "";
         options.ConfigurationChannel = "";

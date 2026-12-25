@@ -80,6 +80,7 @@ func TestParseRejectsUnsafeSnapshots(t *testing.T) {
 			`[{ "id": "d_fake", "priority": 1 }]`,
 			`[{ "id": "d_fake", "priority": 1 }, { "id": "d_fake", "priority": 2 }]`, "exactly one",
 		},
+		"negative price":         {`"output_micro_usd_per_mtok": 0`, `"output_micro_usd_per_mtok": -1`, "price"},
 		"provider not built yet": {`"provider": "fake"`, `"provider": "acme"`, "provider"},
 		"plain HTTP for openai":  {`"provider": "fake"`, `"provider": "openai"`, "https"},
 	}
@@ -115,7 +116,9 @@ func TestLimits(t *testing.T) {
 		`{"scope":"tenant","id":"t_dev","tpm":1000000001}`:                                "range",
 		`{"scope":"tenant","id":"t_dev","burst":5}`:                                       "burst",
 		`{"scope":"tenant","id":"t_dev","rpm":5,"burst":0}`:                               "burst",
-		`{"scope":"tenant","id":"t_dev","monthly_budget_micro_usd":1}`:                    "budget",
+		`{"scope":"tenant","id":"t_dev","monthly_budget_micro_usd":-1}`:                   "budget",
+		`{"scope":"tenant","id":"t_dev","monthly_budget_micro_usd":1000000000000001}`:     "budget",
+		`{"scope":"tenant","id":"t_dev","monthly_budget_micro_usd":1000000000000000}`:     "",
 		`{"scope":"tenant","id":"t_dev"},{"scope":"tenant","id":"t_dev"}`:                 "tenant:t_dev",
 	} {
 		_, err := parse(limit)
@@ -134,6 +137,23 @@ func TestLimits(t *testing.T) {
 	}
 	if scopes[0].RPM != nil || scopes[1].RPM != nil || scopes[2].RPM == nil || *scopes[2].RPM != 7 {
 		t.Errorf("limits = %+v", scopes)
+	}
+}
+
+func TestCostIsRoundedUpOnce(t *testing.T) {
+	price := Price{InputMicroUSDPerMTok: 150_000, OutputMicroUSDPerMTok: 600_000}
+	for _, test := range []struct{ input, output, want int64 }{
+		{0, 0, 0}, {1, 0, 1}, {1, 1, 1}, {1_000_000, 1_000_000, 750_000}, {1_000_001, 0, 150_001}, {10, 10, 8}, {-5, 10, 6},
+	} {
+		if got := price.Cost(test.input, test.output); got != test.want {
+			t.Errorf("Cost(%d, %d) = %d, want %d", test.input, test.output, got, test.want)
+		}
+	}
+	if got := (Price{InputMicroUSDPerMTok: 10_000_000_000}).Cost(1<<62, 1<<62); got != MostMicroUSD {
+		t.Errorf("a huge cost = %d", got)
+	}
+	if got := (Price{}).Cost(1<<62, 1<<62); got != 0 {
+		t.Errorf("a free model costs %d", got)
 	}
 }
 

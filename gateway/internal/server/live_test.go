@@ -10,10 +10,12 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/ductai202/tollgate-ai/gateway/internal/admission"
 )
 
-// TestLive sends a few small requests to a real provider. It costs money, or
-// free quota, so it is skipped unless all these variables are set:
+// live starts a gateway in front of a real provider. It costs money, or
+// free quota, so the test is skipped unless all these variables are set:
 //
 //	TOLLGATE_LIVE_PROVIDER  openai or anthropic, the API format to speak
 //	TOLLGATE_LIVE_URL       for example https://api.openai.com
@@ -22,7 +24,8 @@ import (
 //
 // Traffic passes through a local proxy, because base_url in a snapshot cannot
 // have a path, and some compatible services need one.
-func TestLive(t *testing.T) {
+func live(t *testing.T, gate Gate) (h *harness, key string) {
+	t.Helper()
 	name, address := os.Getenv("TOLLGATE_LIVE_PROVIDER"), os.Getenv("TOLLGATE_LIVE_URL")
 	model, keyFile := os.Getenv("TOLLGATE_LIVE_MODEL"), os.Getenv("TOLLGATE_LIVE_KEY_FILE")
 	if name == "" || address == "" || model == "" || keyFile == "" {
@@ -36,7 +39,7 @@ func TestLive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	key := strings.TrimSpace(string(raw))
+	key = strings.TrimSpace(string(raw))
 	proxy := &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) {
 		r.SetURL(target)
 		r.Out.Header.Del("Accept-Encoding") // so that an error can be shown as text
@@ -50,11 +53,15 @@ func TestLive(t *testing.T) {
 		}
 		return nil
 	}
-	h := start(t, options{provider: proxy, speaks: name, snapshot: func(s string) string {
+	h = start(t, options{gate: gate, provider: proxy, speaks: name, snapshot: func(s string) string {
 		return strings.Replace(s, `"fake-1"`, `"`+model+`"`, 1)
 	}})
 	h.server.credentials = func(string) (string, error) { return key, nil }
+	return h, key
+}
 
+func TestLive(t *testing.T) {
+	h, key := live(t, nil)
 	const limit = `"max_completion_tokens":600,`
 	reachable := t.Run("complete", func(t *testing.T) {
 		got := readCompletion(t, h.post(chatBody(false, "Reply with one short greeting.", limit)))
@@ -93,4 +100,43 @@ func TestLive(t *testing.T) {
 		t.Error("the provider key is in the logs")
 	}
 	t.Logf("gateway log:\n%s", h.logs)
+}
+
+// TestLiveEstimate shows how far the estimate is from the provider's own count.
+// It fails only if nothing could be measured: a low estimate is a result.
+func TestLiveEstimate(t *testing.T) {
+	gate := &scriptedGate{}
+	h, _ := live(t, gate)
+	repeat := func(s string, n int) string { return strings.Repeat(s, n) }
+	measured := 0
+	for _, test := range []struct{ name, prompt string }{
+		{"one word", "Hello"},
+		{"English", repeat("The warehouse team checks every delivery before noon and writes the result in a shared list. ", 20)},
+		{"Vietnamese", repeat("Nhóm kho kiểm tra mọi lô hàng trước buổi trưa và ghi kết quả vào danh sách chung. ", 20)},
+		{"Chinese", repeat("仓库团队在中午之前检查每一批货物，并把结果写进共享列表。", 20)},
+		{"code", repeat("func add(a, b int) int {\n\treturn a + b // no overflow check\n}\n", 20)},
+		{"JSON", repeat(`{"id": 48213, "ok": true, "items": [1, 2, 3], "name": "box"}, `, 20)},
+		{"digits", repeat("7391 5520 8846 1037 ", 60)},
+		{"symbols", repeat("@#~ ^|% }{ $;: <>! ", 60)},
+	} {
+		content, err := json.Marshal("Answer only with OK. Text: " + test.prompt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before := len(gate.settled())
+		resp := h.post(`{"model":"chat-default","max_completion_tokens":16,"messages":[{"role":"user","content":` + string(content) + `}]}`)
+		_, _ = io.ReadAll(resp.Body)
+		eventually(t, "settlement", func() bool { return len(gate.settled()) == before+1 })
+		result := gate.settled()[before].result
+		if result == nil || result.Basis != admission.ProviderReported || result.InputTokens == 0 {
+			t.Logf("%-10s not measured, status %d", test.name, resp.StatusCode)
+			continue
+		}
+		measured++
+		estimate := gate.admitted[before].Attempt.InputTokens
+		t.Logf("%-10s estimate %5d, real %5d, ratio %.2f", test.name, estimate, result.InputTokens, float64(estimate)/float64(result.InputTokens))
+	}
+	if measured == 0 {
+		t.Error("nothing was measured")
+	}
 }

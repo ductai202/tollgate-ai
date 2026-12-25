@@ -7,14 +7,19 @@ using Tollgate.ControlPlane.Keys;
 namespace Tollgate.ControlPlane.Limits;
 
 /// <summary>All limits of one tenant, project, or key. Null is no limit of that kind, and 0 blocks.</summary>
-public sealed record LimitValues(long? Rpm = null, long? Burst = null, long? Tpm = null, long? Concurrency = null)
+public sealed record LimitValues(long? Rpm = null, long? Burst = null, long? Tpm = null, long? Concurrency = null,
+    long? MonthlyBudgetMicroUsd = null)
 {
-    public static LimitValues Of(Limit l) => new(l.Rpm, l.Burst, l.Tpm, l.Concurrency);
+    public static LimitValues Of(Limit l) => new(l.Rpm, l.Burst, l.Tpm, l.Concurrency, l.MonthlyBudgetMicroUsd);
+
+    public void CopyTo(Limit l) =>
+        (l.Rpm, l.Burst, l.Tpm, l.Concurrency, l.MonthlyBudgetMicroUsd) = (Rpm, Burst, Tpm, Concurrency, MonthlyBudgetMicroUsd);
 }
 
 public static class LimitEndpoints
 {
-    private const long Largest = 1_000_000_000;
+    private const long Largest = 1_000_000_000, LargestBudget = 1_000_000_000_000_000;
+    private const string Budget = "monthly_budget_micro_usd";
 
     /// <summary>What a limit belongs to. The IDs above it are part of it, because a key is found only under its own project.</summary>
     private sealed record Target(string Tenant, string? Project = null, string? Key = null)
@@ -38,7 +43,7 @@ public static class LimitEndpoints
         admin.MapPut(tenants + "/limits", (string tenant, LimitValues body, ControlPlaneDb db, AuditLog audit, HttpContext http, CancellationToken cancel) =>
                 PutAsync(new(tenant), body, db, audit, http, cancel)).RequirePlatform()
             .Produces<LimitValues>().ProducesValidationProblem().Refuses(404, 412, 428)
-            .WithSummary("Replace the limits of a tenant. A missing value is no limit, and 0 blocks");
+            .WithSummary("Replace the limits of a tenant. A missing value is no limit, and 0 blocks. Without a monthly budget, the gateway blocks the tenant");
         admin.MapPut(projects + "/limits", (string tenant, string project, LimitValues body, ControlPlaneDb db, AuditLog audit, HttpContext http, CancellationToken cancel) =>
                 PutAsync(new(tenant, project), body, db, audit, http, cancel)).RequireRole(TenantRole.TenantAdmin)
             .Produces<LimitValues>().ProducesValidationProblem().Refuses(404, 412, 428)
@@ -91,7 +96,7 @@ public static class LimitEndpoints
             {
                 return tooHigh;
             }
-            (row.Rpm, row.Burst, row.Tpm, row.Concurrency) = (body.Rpm, body.Burst, body.Tpm, body.Concurrency);
+            body.CopyTo(row);
             if (stored is null)
             {
                 row.RowVersion = 1;
@@ -111,7 +116,8 @@ public static class LimitEndpoints
             return;
         }
         var row = NotStored(tenant, Scope.Key, to);
-        (row.Rpm, row.Burst, row.Tpm, row.Concurrency, row.RowVersion) = (old.Rpm, old.Burst, old.Tpm, old.Concurrency, 1);
+        LimitValues.Of(old).CopyTo(row);
+        row.RowVersion = 1;
         db.Limits.Add(row);
         audit.Record(tenant, "limits.updated", to, changes);
     }
@@ -147,9 +153,13 @@ public static class LimitEndpoints
     private static Input CheckValues(LimitValues v)
     {
         var input = new Input();
-        foreach (var (field, value) in new[] { ("rpm", v.Rpm), ("burst", v.Burst), ("tpm", v.Tpm), ("concurrency", v.Concurrency) })
+        foreach (var (field, value, largest) in new[]
         {
-            input.Check(field, value is null or (>= 0 and <= Largest), $"Use 0 to {Largest}, or null for no limit.");
+            ("rpm", v.Rpm, Largest), ("burst", v.Burst, Largest), ("tpm", v.Tpm, Largest), ("concurrency", v.Concurrency, Largest),
+            (Budget, v.MonthlyBudgetMicroUsd, LargestBudget),
+        })
+        {
+            input.Check(field, value is null || (value >= 0 && value <= largest), $"Use 0 to {largest}, or null for no limit.");
         }
         return input
             .Check("burst", v.Burst is null || v.Rpm is not null, "Set rpm too. A burst is a part of it.")
@@ -180,6 +190,7 @@ public static class LimitEndpoints
             {
                 ("rpm", v.Rpm, most?.Rpm), ("burst", v.Burst ?? v.Rpm, most?.Burst ?? most?.Rpm),
                 ("tpm", v.Tpm, most?.Tpm), ("concurrency", v.Concurrency, most?.Concurrency),
+                (Budget, v.MonthlyBudgetMicroUsd, most?.MonthlyBudgetMicroUsd),
             })
             {
                 input.Check(field, value is null || limit is null || value <= limit, $"Use {limit} or less, the limit of the {parent}.");
@@ -193,6 +204,7 @@ public static class LimitEndpoints
         foreach (var (field, old, wanted) in new[]
         {
             ("rpm", from.Rpm, to.Rpm), ("burst", from.Burst, to.Burst), ("tpm", from.Tpm, to.Tpm), ("concurrency", from.Concurrency, to.Concurrency),
+            (Budget, from.MonthlyBudgetMicroUsd, to.MonthlyBudgetMicroUsd),
         })
         {
             if (old != wanted)
