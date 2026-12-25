@@ -1,0 +1,12 @@
+data: {"id":"chatcmpl-provider","object":"chat.completion.chunk","created":1790000000,"model":"upstream-model","service_tier":"default","system_fingerprint":"fp_x","choices":[{"index":0,"delta":{"role":"assistant","content":null,"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"get_weather","arguments":""}}]},"logprobs":null,"finish_reason":null}],"usage":null,"obfuscation":"xY"}
+
+data: {"id":"chatcmpl-provider","object":"chat.completion.chunk","created":1790000000,"model":"upstream-model","service_tier":"default","system_fingerprint":"fp_x","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"city\":"}}]},"logprobs":null,"finish_reason":null}],"usage":null,"obfuscation":"xY"}
+
+data: {"id":"chatcmpl-provider","object":"chat.completion.chunk","created":1790000000,"model":"upstream-model","service_tier":"default","system_fingerprint":"fp_x","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":" \"H\u00e0 N\u1ed9i\"}"}}]},"logprobs":null,"finish_reason":null}],"usage":null,"obfuscation":"xY"}
+
+data: {"id":"chatcmpl-provider","object":"chat.completion.chunk","created":1790000000,"model":"upstream-model","service_tier":"default","system_fingerprint":"fp_x","choices":[{"index":0,"delta":{},"logprobs":null,"finish_reason":"tool_calls"}],"usage":null,"obfuscation":"xY"}
+
+data: {"id":"chatcmpl-provider","object":"chat.completion.chunk","created":1790000000,"model":"upstream-model","service_tier":"default","system_fingerprint":"fp_x","choices":[],"usage":{"prompt_tokens":12,"completion_tokens":9,"total_tokens":21,"prompt_tokens_details":{"cached_tokens":0}},"obfuscation":"xY"}
+
+data: [DONE]
+

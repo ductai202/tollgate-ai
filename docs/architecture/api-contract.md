@@ -105,13 +105,19 @@ The gateway always requests usage from the provider for accounting, and forwards
 | Output limit | Optional | `max_tokens` required | Always sent |
 | System messages | Anywhere | Top-level `system` field | Leading ones are mapped. Later ones need a capability, because moving them changes meaning |
 | Tool results | `tool` role | `tool_result` blocks in a `user` message | Mapped, preserving IDs and order |
+| Tool calls after another stop reason | May be cut off | Must not be run | Left out of a whole answer. In a stream, clients must check that `finish_reason` is `tool_calls` |
 | Tool-call streaming | Argument fragments | `input_json_delta` fragments | Mapped. Fragments are not parsed as complete JSON |
 | Streaming usage | Final chunk, only if requested. May be missing if interrupted | Cumulative counts in `message_delta` | Last cumulative value is used, never a sum |
 | Mid-stream errors | Error object | `error` event after a 200 | Mapped to `stream_interrupted` |
-| Overload | 429 or 503 | 429 or 529 | Mapped to one retryable class |
-| Account spend limit | 429 `insufficient_quota` | 400, or 429 without `retry-after` | Not retried on the same deployment. Opens the circuit |
-| Sampling parameters | Model-dependent | Rejected by current models | Capability per deployment |
+| Overload | 429 `slow_down`, 503 `server_is_overloaded` | 429 or 529 | Mapped to one retryable class |
+| Account spend limit | 429 with a code such as `credit_balance_exhausted`, or type `insufficient_quota` | 429 with `error_code: enforced_spend_limit_reached`, or a plain 400 that cannot be told apart from a bad request | 503 with `x-should-retry: false`. A plain 400 is handled as a bad request. Opening the circuit is Phase 6 |
+| Sampling parameters | Model-dependent | `temperature` and `top_p` refused by every model from API version `2026-10-21` | Capability per deployment. Policy refuses to declare them for Anthropic |
 | Forced tool choice | Supported | Rejected by several current models | Capability per deployment |
+| Stop reasons | `finish_reason` | `stop_reason` | `end_turn` and `stop_sequence` to `stop`, `max_tokens` and `model_context_window_exceeded` to `length`, `tool_use` to `tool_calls`, `refusal` to `content_filter`. Anything else is an error |
+| Late system messages | Anywhere | Only between a user turn and the answer | Refused elsewhere for Anthropic |
+| Conversation ending with an assistant message | Sent as is | Would continue that text, or refuse | Refused for Anthropic |
+| JSON schema output | Strict only if asked | Always enforced | For Anthropic, `strict: false` is refused. If `strict` is absent, the schema is enforced, and the provider may refuse a schema that uses unsupported keywords |
+| JSON mode | `json_object` | No equivalent for `json_object` | Policy refuses to declare it for Anthropic |
 
 ### Reasoning across tool calls
 
@@ -119,7 +125,7 @@ Anthropic returns signed `thinking` blocks and asks for them back, unmodified, w
 
 v1 is stateless, so the adapter drops all of them and sets `x-tollgate-warning: reasoning_not_preserved`. This can lower quality in multi-step tool use. [ADR-0005](../adr/0005-strict-compatibility.md) covers the alternatives.
 
-Sources, read on 2026-12-23: [Claude API errors](https://platform.claude.com/docs/en/api/errors), [thinking with tool use](https://platform.claude.com/docs/en/build-with-claude/thinking/reference/tool-use), [thinking configuration](https://platform.claude.com/docs/en/build-with-claude/thinking/reference/configuration), [OpenAI API specification](https://github.com/openai/openai-openapi), [OpenAI Python SDK](https://github.com/openai/openai-python). OpenAI's overload and quota errors are from general knowledge and must be confirmed in Phase 3.
+Sources, read on 2026-12-23: [Claude API errors](https://platform.claude.com/docs/en/api/errors), [thinking with tool use](https://platform.claude.com/docs/en/build-with-claude/thinking/reference/tool-use), [thinking configuration](https://platform.claude.com/docs/en/build-with-claude/thinking/reference/configuration), [OpenAI API specification](https://github.com/openai/openai-openapi), [OpenAI Python SDK](https://github.com/openai/openai-python). Read on 2026-12-25: [OpenAI error codes](https://developers.openai.com/api/docs/guides/error-codes), [Claude API versioning](https://platform.claude.com/docs/en/api/versioning).
 
 ## Internal contract: policy snapshot
 

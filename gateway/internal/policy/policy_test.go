@@ -81,7 +81,8 @@ func TestParseRejectsUnsafeSnapshots(t *testing.T) {
 			`[{ "id": "d_fake", "priority": 1 }]`,
 			`[{ "id": "d_fake", "priority": 1 }, { "id": "d_fake", "priority": 2 }]`, "exactly one",
 		},
-		"provider not built yet": {`"provider": "fake"`, `"provider": "openai"`, "provider"},
+		"provider not built yet": {`"provider": "fake"`, `"provider": "acme"`, "provider"},
+		"plain HTTP for openai":  {`"provider": "fake"`, `"provider": "openai"`, "https"},
 	}
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -91,6 +92,39 @@ func TestParseRejectsUnsafeSnapshots(t *testing.T) {
 			}
 			if !strings.Contains(err.Error(), test.want) {
 				t.Errorf("error %q does not mention %q", err, test.want)
+			}
+		})
+	}
+}
+
+func TestParseChecksRealProviders(t *testing.T) {
+	document := func(provider, reference, capabilities string) string {
+		s := replace(t, example(t), `"provider": "fake"`, `"provider": "`+provider+`"`)
+		s = replace(t, s, `"http://`, `"https://`)
+		s = replace(t, s, `"credential_ref": "none"`, `"credential_ref": "`+reference+`"`)
+		return replace(t, s, `"tools", "tool_choice_forced", "parallel_tool_calls", "temperature", "top_p", "json_object", "json_schema"`, capabilities)
+	}
+	tests := map[string]struct{ provider, reference, capabilities, want string }{
+		"openai":                   {"openai", "openai-eu", `"tools", "temperature", "json_object"`, ""},
+		"anthropic":                {"anthropic", "anthropic.eu_1", `"tools", "json_schema"`, ""},
+		"anthropic temperature":    {"anthropic", "a", `"temperature"`, "temperature"},
+		"anthropic top_p":          {"anthropic", "a", `"top_p"`, "top_p"},
+		"anthropic seed":           {"anthropic", "a", `"seed"`, "seed"},
+		"anthropic json_object":    {"anthropic", "a", `"json_object"`, "json_object"},
+		"no reference":             {"openai", "", ``, "credential_ref"},
+		"reference leaves the dir": {"openai", "../secret", ``, "credential_ref"},
+		"reference is a path":      {"openai", "a/b", ``, "credential_ref"},
+		"reference is a drive":     {"openai", "c:x", ``, "credential_ref"},
+		"reference is hidden":      {"openai", ".ssh", ``, "credential_ref"},
+	}
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			_, err := Parse([]byte(document(test.provider, test.reference, test.capabilities)), devOptions)
+			if test.want == "" && err != nil {
+				t.Errorf("rejected: %v", err)
+			}
+			if test.want != "" && (err == nil || !strings.Contains(err.Error(), test.want)) {
+				t.Errorf("error = %v, want one about %q", err, test.want)
 			}
 		})
 	}

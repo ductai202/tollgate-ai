@@ -1,0 +1,32 @@
+flowchart LR
+  app["Application<br/>OpenAI SDK"]
+  subgraph gw["Go gateway (built in Phases 2 and 3)"]
+    server["internal/server<br/>request lifecycle, streaming,<br/>timeouts, cancellation"]
+    api["internal/api<br/>parse and validate<br/>the OpenAI format"]
+    policy["internal/policy<br/>key, alias, region,<br/>capabilities"]
+    adapter["internal/provider<br/>Adapter: translation only,<br/>no network calls"]
+    sse["internal/sse<br/>bounded event reader"]
+  end
+  snapshot[("Policy snapshot<br/>JSON file")]
+  secrets[("Credentials directory<br/>one file per credential_ref")]
+  fake["Fake provider<br/>HTTP, development only"]
+  openai["OpenAI API<br/>HTTPS"]
+  anthropic["Anthropic API 2026-10-21<br/>HTTPS"]
+  later["Control plane, Redis, PostgreSQL<br/>designed, not built"]
+  app -->|"POST /v1/chat/completions"| server
+  server --> api
+  server --> policy
+  server --> adapter
+  server --> sse
+  snapshot -->|"read at startup"| policy
+  secrets -->|"read at startup"| server
+  server -->|"OpenAI format"| fake
+  server -->|"OpenAI format"| openai
+  server -->|"Messages format"| anthropic
+  later -.->|"from Phase 4"| snapshot
+  classDef new fill:#dbeafe,stroke:#1d4ed8,color:#111
+  classDef old fill:#f3f4f6,stroke:#6b7280,color:#111
+  classDef planned fill:#fff,stroke:#9ca3af,stroke-dasharray:5 5,color:#555
+  class adapter,secrets,openai,anthropic new
+  class app,server,api,policy,sse,snapshot,fake old
+  class later planned

@@ -37,6 +37,7 @@ sequenceDiagram
 | [`server/exchange.go`](../../gateway/internal/server/exchange.go) | State of one request, log line, error response | Middleware with a custom `HttpContext` |
 | [`api/request.go`](../../gateway/internal/api/request.go) | Parses and validates the body | DTOs, `System.Text.Json`, a validator |
 | [`policy/policy.go`](../../gateway/internal/policy/policy.go) | Keys, tenants, model routing | A domain service over immutable data |
+| [`provider/provider.go`](../../gateway/internal/provider/provider.go) | Translates to and from each provider's format | Strategy behind an interface |
 | [`server/upstream.go`](../../gateway/internal/server/upstream.go) | Calls the provider | A typed `HttpClient` |
 | [`server/chat.go`](../../gateway/internal/server/chat.go) | Streaming and cancellation | A streaming endpoint |
 | [`sse/reader.go`](../../gateway/internal/sse/reader.go) | Splits bytes into events | A parser over `PipeReader` |
@@ -158,6 +159,18 @@ func (r watchedReader) Read(p []byte) (int, error) {
 
 Go style is to keep interfaces small, and to add one only when there are two real implementations. That is why this code has no `IPolicyService` or `IGatewayServer`.
 
+`provider.Adapter` was added when there were two real implementations, `openAI` and `anthropic`. Neither type names the interface. `For` returns one of them:
+
+```go
+// For returns the adapter for a provider name that policy has accepted.
+func For(name string) Adapter {
+	if name == "anthropic" {
+		return anthropic{}
+	}
+	return openAI{} // the fake provider speaks this format too
+}
+```
+
 ### Generics
 
 They work as in C#, with square brackets. `index` builds a dictionary for four different types and rejects empty or duplicate names:
@@ -178,6 +191,7 @@ static Dictionary<string, T> Index<T>(string kind, IList<T> items, Func<T, strin
 | Constructor injection | `server.New` | Dependencies are visible, with no container |
 | Middleware | `Server.handle` | Every request gets an ID, a trace, and one log line |
 | Context object | `exchange` | Holds the state of one request |
+| Adapter | `provider.Adapter` | Keeps each provider's format out of the server |
 | Immutable snapshot | `policy.Snapshot` | Safe to read from many requests without locks |
 | Parse once, then trust | `policy.Parse`, `api.ParseRequest` | Bad data stops at the edge |
 | Decorator | `watchedReader` | Adds a timeout to any stream |
@@ -192,7 +206,7 @@ func run(ctx context.Context, getenv func(string) string, output io.Writer) erro
 
 `main` only calls `run` with the real environment. Tests call `run` with a fake `getenv` and an in-memory output. **Passing a function is the simplest form of dependency injection**: in C# you might define `IEnvironment`, while here a `Func<string, string>` is enough.
 
-There is no DI container. `server.New(config, snapshot, logger, tracers)` is an ordinary call, so a missing dependency is a compile error and not a runtime one.
+There is no DI container. `server.New(config, snapshot, credentials, logger, tracers)` is an ordinary call, so a missing dependency is a compile error and not a runtime one.
 
 ### Middleware
 
@@ -222,9 +236,41 @@ It also remembers whether the headers were sent, in `committed`. After that poin
 
 `Parse` also **fails fast**: if the policy contains something this version cannot enforce, such as limits, the gateway refuses to start. Ignoring it would let an administrator believe that a limit is active.
 
+### Per-stream state object
+
+A stream arrives in pieces, so one event can depend on earlier ones. `NewStream` returns a new object for each response:
+
+```go
+type anthropicStream struct {
+	created   int64
+	open      map[int]*openBlock // by the provider's block index
+	toolCalls int
+	held      []api.Chunk // arguments the gateway fills in, kept until the stop reason is known
+	stop      string
+	usage     anthropicUsage
+}
+```
+
+```go
+func (s *anthropicStream) Translate(event sse.Event) ([]api.Chunk, bool, error) {
+```
+
+This is a C# class that holds parser state. `Translate` returns the chunks for one event, `done` when the whole answer has finished, and `err` where C# would throw. Only `relayStream` calls it, so it needs no lock.
+
+The object is needed because the two formats end differently. For the answer "Hi", the events map like this:
+
+| Event from Anthropic | What the object remembers | Sent to the client |
+| --- | --- | --- |
+| `message_start` | Input tokens | The role `assistant` |
+| `content_block_start`, type `text` | Block 0 is text | Nothing |
+| `content_block_delta`, "Hi" | Nothing | "Hi" |
+| `message_delta`, `end_turn` | The stop reason and output tokens | Nothing yet |
+| `message_stop` | Nothing | `finish_reason: "stop"`, then `[DONE]` |
+
+If the connection breaks after `message_delta`, the client has not seen a finish reason, so it cannot mistake the cut answer for a complete one. The [Phase 3 review guide](phase-3-review.md) shows every case in a diagram.
+
 ### Patterns left out on purpose
 
-- **A provider interface.** Only one kind of provider exists today. The interface comes with the first real one, when its shape is known.
 - **Repository, mediator, and service layers.** There is no database here, and one call path does not need indirection.
 
 ## 4. Concurrency and streaming
@@ -266,7 +312,7 @@ A stream has two slow sides. The gateway must notice a silent provider and still
 
 ```go
 items := make(chan received)
-go ex.receive(ctx, cancel, request, items)
+go ex.receive(ctx, cancel, adapter, call, items)
 ```
 
 This channel has **no buffer**: a send waits until the other side takes the item. If the client is slow, `relayStream` is slow, `receive` stops reading, and TCP slows the provider down. This is **backpressure**, and it keeps memory small however long the answer is. The nearest C# code is `Channel.CreateBounded<Received>(1)`, which can hold one item.
@@ -324,6 +370,20 @@ In `receive`, `defer close(out)` is registered first, so it runs **last**, after
 
 `watchdog` starts a timer before each read and stops it afterwards. Time spent waiting for a slow *client* is not counted, so the provider is not blamed for it. `watchedReader` adds this around any `io.Reader`, as a decorator over `Stream` would.
 
+### Give up on a read without cancelling the request
+
+When a provider answers 429, `refusal` reads the body to learn whether the account is out of money. The provider may stall in the middle of that body. The status is already known, so the gateway should stop reading and still answer:
+
+```go
+impatience := time.AfterFunc(patient, func() { _ = resp.Body.Close() })
+body, _ = io.ReadAll(io.LimitReader(resp.Body, enough)) // the status alone still gives a safe answer
+impatience.Stop()
+```
+
+`time.AfterFunc` runs a function later, in its own goroutine, like a one-shot `System.Threading.Timer`. Closing the body makes the blocked read return with an error, and the code continues with what it has.
+
+**Why not cancel the context?** `give` waits in a `select` for the reader or for cancellation. If both are ready, Go picks one **at random**. With a cancelled context, the same refusal was sometimes reported as "outcome unknown". The first version had this bug, and `TestConformanceRefusalWithStalledBody` now guards it.
+
 ### Sharing data safely
 
 | Data | Protection |
@@ -350,6 +410,26 @@ The race detector (`go test -race`) reports unsafe access while tests run. .NET 
 
 **Reading with a limit.** `io.LimitReader(resp.Body, limit+1)` reads one byte more than allowed. If that byte arrives, the response is too large. Without the extra byte, "exactly at the limit" and "too large" would look the same.
 
+**Read the type first, then the rest.** An Anthropic event can be of a type that does not exist yet, with fields of any shape. `Translate` first decodes only `type`:
+
+```go
+var kind struct {
+	Type string `json:"type"`
+}
+if err := json.Unmarshal(event.Data, &kind); err != nil {
+	return nil, false, err
+}
+if !slices.Contains(knownEvents, kind.Type) {
+	return nil, false, nil // ping, and event types added later in any shape
+}
+```
+
+The struct has no name because it is used once, like an anonymous type that you can deserialize into. In C#, you would read `type` from a `JsonDocument` before calling `Deserialize<T>`.
+
+**JSON that is kept as it is.** `jsontext.Value` holds a piece of JSON without decoding it, like `JsonElement` or `JsonRawValue`. The adapter uses it for tool schemas, which it passes on and does not need to understand. A JSON `null` is a value too, not an absent field, so the code checks `Kind() == 'n'` as well as `nil`.
+
+**A pointer for "not set".** `Strict *bool` is C#'s `bool?`. It has three states: absent, `false`, and `true`. The adapter refuses an explicit `false`, and accepts an absent value.
+
 **Constant-time comparison.** `subtle.ConstantTimeCompare` is C#'s `CryptographicOperations.FixedTimeEquals`. An unknown key is also compared, with zeros, so its response time does not reveal that it is unknown.
 
 **A local type to avoid recursion.** In `request.go`, `type plain Part` creates a type with the same fields but none of the methods. Decoding into it does not call the custom decoder again. A C# `JsonConverter` has the same problem when it calls the serializer for its own type.
@@ -371,6 +451,8 @@ There is no assertion library. Tests use plain `if`.
 
 `start` in [`harness_test.go`](../../gateway/internal/server/harness_test.go) runs the real gateway against a real fake provider over local TCP, like `WebApplicationFactory` with a real port. Nothing is mocked, because broken connections and slow clients are exactly what has to be tested.
 
+`forEachProvider` in [`conformance_test.go`](../../gateway/internal/server/conformance_test.go) runs one check against the fake, OpenAI, and Anthropic formats, with prepared replies for the last two. In xUnit you might write an abstract test class, with one subclass per provider. Here a `dialect` value holds what differs, so no inheritance is needed.
+
 ## 7. Learn by trying
 
 Run these from `gateway/`. Predict the result first.
@@ -382,11 +464,11 @@ Run these from `gateway/`. Predict the result first.
    ```
 
 2. In `receive`, replace the body of `give` with `out <- item; return true`, and run `go test ./internal/server`. The tests still pass. Which other safeguard helps? If you also delete the `for range items` loop in `relayStream`, a goroutine leaks when a write to the client fails. No test catches that today. How would you write one?
-3. In `relayStream`, change `if !finish {` to `if false {`. Which test fails, and what would a client wrongly believe?
+3. In `Translate` in `internal/provider/openai.go`, change `if !s.finished {` to `if false {`. Which test fails, and what would a client wrongly believe?
 4. In `chat`, remove the `context.AfterFunc` line and run `go test ./internal/server -run TestAcceptance08`. Which of its two tests fails?
 5. Start the gateway as described in its [README](../../gateway/README.md), and stop it with Ctrl+C during a stream.
 
-Undo each change with `git restore internal/server/chat.go`. That discards all uncommitted edits in the file.
+Undo each change with `git restore internal/server/chat.go`, or `git restore internal/provider/openai.go` for exercise 3. That discards all uncommitted edits in the file.
 
 ## 8. Further reading
 

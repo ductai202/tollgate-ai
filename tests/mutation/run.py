@@ -16,13 +16,14 @@ GATEWAY = pathlib.Path(__file__).resolve().parents[2] / "gateway"
 
 CHAT, UPSTREAM = "internal/server/chat.go", "internal/server/upstream.go"
 EXCHANGE, SERVER = "internal/server/exchange.go", "internal/server/server.go"
+OPENAI, ANTHROPIC, MAIN = "internal/provider/openai.go", "internal/provider/anthropic.go", "cmd/gateway/main.go"
 POLICY, REQUEST, SSE = "internal/policy/policy.go", "internal/api/request.go", "internal/sse/reader.go"
 
 # name: (what it breaks, file, original, replacement)
 MUTATIONS = {
     "done-after-error": ("INV-06", EXCHANGE, r'string(body) + "\n\n"', r'string(body) + "\n\ndata: [DONE]\n\n"'),
     "silent-interruption": ("INV-06", CHAT, "ex.fail(outcomePartial, errInterrupted())", "ex.outcome = outcomePartial"),
-    "ignore-missing-finish": ("INV-06", CHAT, "if !finish {", "if false {"),
+    "ignore-missing-finish": ("INV-06", OPENAI, "if !s.finished {", "if false {"),
     "truncated-event-is-eof": ("FS-01", SSE, "err = io.ErrUnexpectedEOF", "err = io.EOF"),
     "accept-expired-key": ("INV-03", POLICY, "!now.Before(*key.ExpiresAt)", "false"),
     "accept-any-secret": ("INV-03", POLICY, "subtle.ConstantTimeCompare(actual[:], expected) != 1 || key == nil", "subtle.ConstantTimeCompare(actual[:], expected) > 1 || key == nil"),
@@ -46,9 +47,29 @@ MUTATIONS = {
     "no-request-deadline": ("FS-12", CHAT, "s.config.RequestTimeout, errDeadline", "time.Hour, errDeadline"),
     "abandon-on-shutdown": ("FS-21", SERVER, "\ts.endLife()\n", ""),
     "no-drain": ("FS-21", SERVER, "err := s.public.Shutdown(drain)", "s.endLife()\n\terr := s.public.Shutdown(drain)"),
-    "leak-provider-text": ("T-10", CHAT, 'ex.fail(outcomeProviderError, errFromStatus(resp.StatusCode, resp.Header.Get("Retry-After")))', 'raw, _ := io.ReadAll(resp.Body)\n\t\tex.fail(outcomeProviderError, errProvider(string(raw), false))'),
+    "leak-provider-text": ("T-10", CHAT, 'ex.fail(outcomeProviderError, refusal(resp, adapter))', 'raw, _ := io.ReadAll(resp.Body)\n\t\tex.fail(outcomeProviderError, errProvider(string(raw), false))'),
     "retry-uncertain": ("ADR-0004", "internal/server/errors.go", 'Code: "provider_outcome_unknown", NoRetry: true', 'Code: "provider_outcome_unknown", NoRetry: false'),
     "wrong-policy-version": ("INV-13", EXCHANGE, 'slog.Int64("policy_version", ex.server.snapshot.Version)', 'slog.Int64("policy_version", 0)'),
+    "http-for-real-provider": ("T-05", POLICY, 'd.Provider != "fake" || !options.AllowInsecureFake', '!options.AllowInsecureFake'),
+    "claim-impossible": ("INV-11", POLICY, "if slices.Contains(cannot, c) {", "if false && slices.Contains(cannot, c) {"),
+    "credential-path": ("INV-10", POLICY, "!credentialName.MatchString(d.CredentialRef)", 'd.CredentialRef == ""'),
+    "start-without-secret": ("fail closed", MAIN, 'if secret == "" || ', "if "),
+    "log-credential": ("INV-10", UPSTREAM, "adapter.Authorize(req.Header, credential)", 'adapter.Authorize(req.Header, credential)\n\t\ts.logger.Info("call", "credential", credential)'),
+    "ignore-openai-error": ("INV-06", OPENAI, "if chunk.Error != nil && chunk.Error.Kind() != 'n' {", "if false {"),
+    "retry-out-of-funds": ("fail closed", CHAT, "adapter.OutOfFunds(resp.StatusCode, body)", "false && adapter.OutOfFunds(resp.StatusCode, body)"),
+    "ignore-anthropic-error": ("INV-06", ANTHROPIC, "return nil, false, errReported", "return nil, false, nil"),
+    "accept-any-stop-reason": ("INV-06", ANTHROPIC, 'return "", errUnfinished', 'return "stop", nil'),
+    "early-anthropic-end": ("INV-06", ANTHROPIC, "s.stop = data.Delta.StopReason\n", "s.stop = data.Delta.StopReason\n\t\t\treturn s.end()\n"),
+    "open-tool-call": ("INV-14", ANTHROPIC, 'finish == "tool_calls" && len(s.open) > 0', "false"),
+    "run-refused-call": ("INV-14", ANTHROPIC, 'if finish != "tool_calls" {', "if false {"),
+    "early-arguments": ("INV-14", ANTHROPIC, 'if finish == "tool_calls" {\n\t\tlast', "if true {\n\t\tlast"),
+    "wait-for-error-body": ("FS-03", CHAT, "_ = resp.Body.Close() })\n\t\tbody", "})\n\t\tbody"),
+    "leak-reasoning": ("INV-10", ANTHROPIC, 'return blockType == "thinking" || blockType == "redacted_thinking"', "return false"),
+    "drop-anthropic-field": ("INV-11", ANTHROPIC, "out.StopSequences = []string{one}", "_ = one"),
+    "hide-anthropic-limits": ("INV-11", ANTHROPIC, 'if param := unavailable(request); param != "" {', "if false {\n\t\tparam := unavailable(request)"),
+    "sum-usage": ("INV-13", ANTHROPIC, "*field.to = *field.from", "sum := **field.from\n\t\t\tif *field.to != nil {\n\t\t\t\tsum += **field.to\n\t\t\t}\n\t\t\t*field.to = &sum"),
+    "split-tool-results": ("tool loop", ANTHROPIC, 't.Content[0].Type == "tool_result"', "false"),
+    "no-reasoning-warning": ("ADR-0005", ANTHROPIC, "call.Warning = ReasoningNotPreserved", ""),
 }
 
 

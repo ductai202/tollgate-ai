@@ -19,6 +19,34 @@ Build the data plane in Go and the control plane in .NET. The gateway pulls comp
 - **Incremental updates.** Less data at large scale, but partial-state bugs are hard to detect. Reconsider if snapshots exceed about 10 MB.
 - **Signed copy in Redis for startup.** Would let new pods start during a control-plane outage, at the cost of key management. Reconsider if that limitation matters in practice.
 
+## Advantages
+
+- A request needs no call to the control plane or a database. The gateway reads policy from its own memory.
+- Only the control plane connects to PostgreSQL, so the two languages share a contract, not a schema.
+- A snapshot is complete. It is accepted or refused as a whole, so policy is never half applied.
+- The gateway can be run and tested from a snapshot file, without a control plane.
+
+## Trade-offs
+
+| Alternative | What it does better | Why we did not choose it |
+| --- | --- | --- |
+| One .NET service | One toolchain and no cross-language contract | Learning Go is a project goal |
+| Gateway reads PostgreSQL | Changes are visible at once | An outage of the database would reach inference. The delay of a poll is acceptable |
+| Push over gRPC streams | Faster updates | Polling is simpler, and revocation gets its own path ([ADR-0002](0002-revocation.md)) |
+
+## Implementation
+
+Built today (Phases 2 and 3):
+
+- `loadSnapshot` in [main.go](../../gateway/cmd/gateway/main.go) reads one snapshot from a file at startup. A change needs a restart.
+- `Parse` in [policy.go](../../gateway/internal/policy/policy.go) validates it and refuses unknown fields.
+- The format is in [snapshot.schema.json](../../contracts/snapshot/snapshot.schema.json). `TestExampleSatisfiesPublishedSchema` in [policy_test.go](../../gateway/internal/policy/policy_test.go) checks the examples against it.
+
+Designed, not built. Planned for Phase 4:
+
+- The .NET control plane compiles snapshots. The gateway polls `GET /internal/v1/snapshot` every 5 s with jitter and `ETag`, and swaps the snapshot atomically.
+- An invalid or older snapshot is refused and raises an alert. Policy is stale after 30 s and refused with `503 policy_expired` after 15 minutes. See [Architecture](../architecture/README.md#policy-snapshots).
+
 ## Consequences
 
 - Two toolchains, and a contract that needs its own tests.

@@ -174,13 +174,13 @@ func ParseRequest(body []byte) (*ChatRequest, *Error) {
 func decodeError(err error) *Error {
 	if syntactic, ok := errors.AsType[*jsontext.SyntacticError](err); ok {
 		if errors.Is(err, jsontext.ErrDuplicateName) {
-			return invalid(paramName(syntactic.JSONPointer), "A parameter is given more than once.")
+			return Invalid(paramName(syntactic.JSONPointer), "A parameter is given more than once.")
 		}
-		return invalid("", "The request body is not valid JSON.")
+		return Invalid("", "The request body is not valid JSON.")
 	}
 	semantic, ok := errors.AsType[*json.SemanticError](err)
 	if !ok {
-		return invalid("", "The request body is not valid JSON.")
+		return Invalid("", "The request body is not valid JSON.")
 	}
 	param := paramName(semantic.JSONPointer)
 	switch {
@@ -192,7 +192,7 @@ func decodeError(err error) *Error {
 	case errors.Is(err, errUnsupportedPart):
 		return unsupported(param+".type", "Only text content is supported.")
 	default:
-		return invalid(param, "The value has the wrong type.")
+		return Invalid(param, "The value has the wrong type.")
 	}
 }
 
@@ -209,10 +209,10 @@ func paramName(pointer jsontext.Pointer) string {
 
 func (r *ChatRequest) validate() *Error {
 	if r.Model == "" {
-		return invalid("model", "A model is required.")
+		return Invalid("model", "A model is required.")
 	}
 	if len(r.Messages) == 0 {
-		return invalid("messages", "At least one message is required.")
+		return Invalid("messages", "At least one message is required.")
 	}
 	for i := range r.Messages {
 		if apiErr := r.Messages[i].validate("messages." + strconv.Itoa(i)); apiErr != nil {
@@ -220,13 +220,13 @@ func (r *ChatRequest) validate() *Error {
 		}
 	}
 	if r.MaxTokens != nil && r.MaxCompletionTokens != nil {
-		return invalid("max_tokens", "Send max_completion_tokens or max_tokens, not both.")
+		return Invalid("max_tokens", "Send max_completion_tokens or max_tokens, not both.")
 	}
 	if r.MaxTokens != nil && *r.MaxTokens < 1 {
-		return invalid("max_tokens", "The value must be at least 1.")
+		return Invalid("max_tokens", "The value must be at least 1.")
 	}
 	if r.MaxCompletionTokens != nil && *r.MaxCompletionTokens < 1 {
-		return invalid("max_completion_tokens", "The value must be at least 1.")
+		return Invalid("max_completion_tokens", "The value must be at least 1.")
 	}
 	if r.N != nil && *r.N != 1 {
 		return unsupported("n", "Only one choice is supported.")
@@ -235,7 +235,7 @@ func (r *ChatRequest) validate() *Error {
 		return unsupported("store", "Storing completions is not supported.")
 	}
 	if r.StreamOptions != nil && !r.Stream {
-		return invalid("stream_options", "This is only allowed when stream is true.")
+		return Invalid("stream_options", "This is only allowed when stream is true.")
 	}
 	for _, field := range []struct {
 		name     string
@@ -248,11 +248,11 @@ func (r *ChatRequest) validate() *Error {
 		{"presence_penalty", r.PresencePenalty, -2, 2},
 	} {
 		if field.value != nil && (*field.value < field.min || *field.value > field.max) {
-			return invalid(field.name, fmt.Sprintf("The value must be between %g and %g.", field.min, field.max))
+			return Invalid(field.name, fmt.Sprintf("The value must be between %g and %g.", field.min, field.max))
 		}
 	}
 	if r.Stop != nil && !validStop(r.Stop) {
-		return invalid("stop", "The value must be a string or a list of strings.")
+		return Invalid("stop", "The value must be a string or a list of strings.")
 	}
 	if apiErr := r.validateTools(); apiErr != nil {
 		return apiErr
@@ -264,20 +264,20 @@ func (m *Message) validate(path string) *Error {
 	switch m.Role {
 	case "system", "developer", "user", "assistant", "tool":
 	default:
-		return invalid(path+".role", "The role must be system, developer, user, assistant, or tool.")
+		return Invalid(path+".role", "The role must be system, developer, user, assistant, or tool.")
 	}
 	if m.Role != "assistant" && m.ToolCalls != nil {
-		return invalid(path+".tool_calls", "Only assistant messages can have tool calls.")
+		return Invalid(path+".tool_calls", "Only assistant messages can have tool calls.")
 	}
 	if (m.Role == "tool") != (m.ToolCallID != "") {
-		return invalid(path+".tool_call_id", "Tool messages, and only those, need a tool_call_id.")
+		return Invalid(path+".tool_call_id", "Tool messages, and only those, need a tool_call_id.")
 	}
 	if m.Content == nil && len(m.ToolCalls) == 0 {
-		return invalid(path+".content", "Content is required.")
+		return Invalid(path+".content", "Content is required.")
 	}
 	for i, call := range m.ToolCalls {
 		if call.Type != "function" || call.ID == "" || call.Function.Name == "" {
-			return invalid(fmt.Sprintf("%s.tool_calls.%d", path, i), "A tool call needs an id, type function, and a function name.")
+			return Invalid(fmt.Sprintf("%s.tool_calls.%d", path, i), "A tool call needs an id, type function, and a function name.")
 		}
 	}
 	return nil
@@ -294,23 +294,23 @@ func (r *ChatRequest) validateTools() *Error {
 	for i, tool := range r.Tools {
 		path := "tools." + strconv.Itoa(i)
 		if tool.Type != "function" {
-			return invalid(path+".type", "Only function tools are supported.")
+			return Invalid(path+".type", "Only function tools are supported.")
 		}
 		if tool.Function.Name == "" {
-			return invalid(path+".function.name", "A function name is required.")
+			return Invalid(path+".function.name", "A function name is required.")
 		}
 	}
 	if len(r.Tools) == 0 {
 		if r.ToolChoice != nil {
-			return invalid("tool_choice", "This is only allowed with tools.")
+			return Invalid("tool_choice", "This is only allowed with tools.")
 		}
 		if r.ParallelToolCalls != nil {
-			return invalid("parallel_tool_calls", "This is only allowed with tools.")
+			return Invalid("parallel_tool_calls", "This is only allowed with tools.")
 		}
 		return nil
 	}
 	if r.ToolChoice != nil && !validToolChoice(r.ToolChoice) {
-		return invalid("tool_choice", "The value must be none, auto, required, or a named function.")
+		return Invalid("tool_choice", "The value must be none, auto, required, or a named function.")
 	}
 	return nil
 }
@@ -336,14 +336,14 @@ func (r *ChatRequest) validateResponseFormat() *Error {
 	switch r.ResponseFormat.Type {
 	case "text", "json_object":
 		if r.ResponseFormat.JSONSchema != nil {
-			return invalid("response_format.json_schema", "This is only allowed with type json_schema.")
+			return Invalid("response_format.json_schema", "This is only allowed with type json_schema.")
 		}
 	case "json_schema":
 		if r.ResponseFormat.JSONSchema.Kind() != '{' {
-			return invalid("response_format.json_schema", "A schema object is required.")
+			return Invalid("response_format.json_schema", "A schema object is required.")
 		}
 	default:
-		return invalid("response_format.type", "The type must be text, json_object, or json_schema.")
+		return Invalid("response_format.type", "The type must be text, json_object, or json_schema.")
 	}
 	return nil
 }

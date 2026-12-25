@@ -1,0 +1,18 @@
+flowchart TD
+  start(["Event from Anthropic"]) --> kind{"Event type"}
+  kind -->|"message_start"| s1["Remember token usage<br/>Send the assistant role"]
+  kind -->|"block start or delta"| block{"Block type"}
+  block -->|"text"| s2["Send text"]
+  block -->|"tool_use"| s3["Send ID, name,<br/>and argument fragments"]
+  block -->|"thinking"| s4["Send nothing"]
+  block -->|"unknown"| bad["Stop with an error<br/>No [DONE]"]
+  kind -->|"message_delta"| s5["Remember stop reason and<br/>latest usage. Send nothing yet"]
+  kind -->|"ping or a new type"| s4
+  kind -->|"error, or connection lost"| bad
+  kind -->|"message_stop"| stop{"Known stop reason, and for<br/>tool_use every call closed?"}
+  stop -->|"yes"| good["Send finish_reason,<br/>usage if requested, [DONE]"]
+  stop -->|"no"| bad
+  classDef ok fill:#dcfce7,stroke:#15803d,color:#111
+  classDef fail fill:#fee2e2,stroke:#b91c1c,color:#111
+  class good ok
+  class bad fail

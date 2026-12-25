@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -40,6 +41,10 @@ func run(ctx context.Context, getenv func(string) string, output io.Writer) erro
 	if err != nil {
 		return err
 	}
+	credentials, err := loadCredentials(getenv("TOLLGATE_CREDENTIALS_DIR"), snapshot)
+	if err != nil {
+		return err
+	}
 	tracers, err := newTracerProvider(ctx, getenv)
 	if err != nil {
 		return err
@@ -52,7 +57,7 @@ func run(ctx context.Context, getenv func(string) string, output io.Writer) erro
 		}
 	}()
 
-	gateway := server.New(server.DefaultConfig(), snapshot, logger, tracers)
+	gateway := server.New(server.DefaultConfig(), snapshot, credentials, logger, tracers)
 	var listen net.ListenConfig
 	public, err := listen.Listen(ctx, "tcp", valueOr(getenv("TOLLGATE_LISTEN"), ":8080"))
 	if err != nil {
@@ -100,6 +105,30 @@ func loadSnapshot(getenv func(string) string) (*policy.Snapshot, error) {
 		return nil, err
 	}
 	return policy.Parse(raw, options)
+}
+
+// loadCredentials reads one file per credential_ref. A missing secret stops
+// startup, instead of failing every request later. Errors never quote a secret.
+func loadCredentials(dir string, snapshot *policy.Snapshot) (map[string]string, error) {
+	credentials := map[string]string{}
+	for _, deployment := range snapshot.Deployments {
+		if !deployment.NeedsCredential() {
+			continue
+		}
+		if dir == "" {
+			return nil, fmt.Errorf("deployment %q needs a credential, but TOLLGATE_CREDENTIALS_DIR is not set", deployment.ID)
+		}
+		raw, err := os.ReadFile(filepath.Join(dir, deployment.CredentialRef)) //nolint:gosec // policy allows only plain names
+		if err != nil {
+			return nil, fmt.Errorf("credential for deployment %q: %w", deployment.ID, err)
+		}
+		secret := strings.TrimSpace(string(raw))
+		if secret == "" || strings.ContainsFunc(secret, func(r rune) bool { return r <= ' ' || r > '~' }) {
+			return nil, fmt.Errorf("credential for deployment %q must be one line of printable characters", deployment.ID)
+		}
+		credentials[deployment.CredentialRef] = secret
+	}
+	return credentials, nil
 }
 
 // newTracerProvider always creates traces, so logs have trace IDs. It exports

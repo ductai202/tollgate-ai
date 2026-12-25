@@ -17,6 +17,7 @@ import (
 
 	"github.com/ductai202/tollgate-ai/gateway/internal/api"
 	"github.com/ductai202/tollgate-ai/gateway/internal/policy"
+	"github.com/ductai202/tollgate-ai/gateway/internal/provider"
 	"github.com/ductai202/tollgate-ai/gateway/internal/sse"
 )
 
@@ -44,6 +45,15 @@ func (s *Server) chat(ex *exchange) {
 	}
 	ex.route = route
 	limit := route.Alias.DefaultMaxOutputTokens
+	adapter := provider.For(route.Deployment.Provider)
+	call, apiErr := adapter.Encode(request, route.Deployment.UpstreamModel, limit)
+	if apiErr != nil {
+		ex.fail(outcomeRejected, apiErr)
+		return
+	}
+	if call.Warning != "" {
+		ex.w.Header().Set("X-Tollgate-Warning", call.Warning)
+	}
 	ex.w.Header().Set("X-Tollgate-Max-Output-Tokens", strconv.FormatInt(request.MaxOutput(limit), 10))
 
 	ctx, cancel := context.WithCancelCause(ex.r.Context())
@@ -64,11 +74,10 @@ func (s *Server) chat(ex *exchange) {
 		span.End()
 	}()
 
-	upstream := request.Upstream(route.Deployment.UpstreamModel, limit)
 	if request.Stream {
-		ex.relayStream(ctx, cancel, upstream, request.IncludeUsage())
+		ex.relayStream(ctx, cancel, adapter, call, request.IncludeUsage())
 	} else {
-		ex.relay(ctx, upstream)
+		ex.relay(ctx, adapter, call)
 	}
 }
 
@@ -96,7 +105,7 @@ func (s *Server) route(key *policy.Key, request *api.ChatRequest) (policy.Route,
 	}
 	for _, need := range request.Requirements() {
 		if !route.Deployment.Supports(need.Capability) {
-			return policy.Route{}, errCapability(need.Param)
+			return policy.Route{}, api.Incapable(need.Param)
 		}
 	}
 	return route, nil
@@ -140,8 +149,23 @@ func unfinished(committed bool) *api.Error {
 	return errUnknownOutcome()
 }
 
-func (ex *exchange) relay(ctx context.Context, request *api.ChatRequest) {
-	resp, sent, err := ex.server.send(ctx, ex.route.Deployment, request)
+// refusal turns a provider's error response into the gateway's own error.
+func refusal(resp *http.Response, adapter provider.Adapter) *api.Error {
+	const (
+		enough  = 64 << 10
+		patient = time.Second
+	)
+	var body []byte
+	if resp.StatusCode == http.StatusTooManyRequests { // the body tells a rate limit from a spending limit
+		impatience := time.AfterFunc(patient, func() { _ = resp.Body.Close() })
+		body, _ = io.ReadAll(io.LimitReader(resp.Body, enough)) // the status alone still gives a safe answer
+		impatience.Stop()
+	}
+	return errFromResponse(resp.StatusCode, resp.Header, adapter.OutOfFunds(resp.StatusCode, body))
+}
+
+func (ex *exchange) relay(ctx context.Context, adapter provider.Adapter, call *provider.Call) {
+	resp, sent, err := ex.server.send(ctx, ex.route.Deployment, adapter, call)
 	if err != nil {
 		ex.abort(ctx, err, sent, false)
 		return
@@ -149,7 +173,7 @@ func (ex *exchange) relay(ctx context.Context, request *api.ChatRequest) {
 	defer func() { _ = resp.Body.Close() }()
 	ex.providerStatus = resp.StatusCode
 	if resp.StatusCode != http.StatusOK {
-		ex.fail(outcomeProviderError, errFromStatus(resp.StatusCode, resp.Header.Get("Retry-After")))
+		ex.fail(outcomeProviderError, refusal(resp, adapter))
 		return
 	}
 	limit := ex.server.config.MaxResponseBytes
@@ -158,8 +182,8 @@ func (ex *exchange) relay(ctx context.Context, request *api.ChatRequest) {
 		ex.abort(ctx, err, true, false)
 		return
 	}
-	var completion api.Completion
-	if int64(len(raw)) > limit || json.Unmarshal(raw, &completion) != nil || !finished(completion) {
+	completion, err := adapter.Decode(raw)
+	if int64(len(raw)) > limit || err != nil {
 		ex.fail(outcomeProviderError, errProvider("The provider sent an incomplete or invalid response.", true))
 		return
 	}
@@ -173,10 +197,6 @@ func (ex *exchange) relay(ctx context.Context, request *api.ChatRequest) {
 	ex.respond(body)
 }
 
-func finished(c api.Completion) bool {
-	return len(c.Choices) == 1 && c.Choices[0].FinishReason != nil
-}
-
 type received struct {
 	event sse.Event
 	err   error
@@ -188,7 +208,7 @@ type received struct {
 
 // receive runs the provider side of a stream. It hands over one event at a time,
 // so a slow client slows down reading from the provider.
-func (ex *exchange) receive(ctx context.Context, cancel context.CancelCauseFunc, request *api.ChatRequest, out chan<- received) {
+func (ex *exchange) receive(ctx context.Context, cancel context.CancelCauseFunc, adapter provider.Adapter, call *provider.Call, out chan<- received) {
 	defer close(out)
 	give := func(item received) bool {
 		select {
@@ -203,7 +223,7 @@ func (ex *exchange) receive(ctx context.Context, cancel context.CancelCauseFunc,
 	defer dog.stop()
 
 	dog.start()
-	resp, sent, err := ex.server.send(ctx, ex.route.Deployment, request)
+	resp, sent, err := ex.server.send(ctx, ex.route.Deployment, adapter, call)
 	dog.stop()
 	if err != nil {
 		give(received{err: err, sent: sent})
@@ -211,7 +231,7 @@ func (ex *exchange) receive(ctx context.Context, cancel context.CancelCauseFunc,
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		give(received{status: resp.StatusCode, refused: errFromStatus(resp.StatusCode, resp.Header.Get("Retry-After"))})
+		give(received{status: resp.StatusCode, refused: refusal(resp, adapter)})
 		return
 	}
 	events := sse.NewReader(dog.reader(resp.Body), config.MaxEventBytes)
@@ -223,9 +243,9 @@ func (ex *exchange) receive(ctx context.Context, cancel context.CancelCauseFunc,
 	}
 }
 
-func (ex *exchange) relayStream(ctx context.Context, cancel context.CancelCauseFunc, request *api.ChatRequest, includeUsage bool) {
+func (ex *exchange) relayStream(ctx context.Context, cancel context.CancelCauseFunc, adapter provider.Adapter, call *provider.Call, includeUsage bool) {
 	items := make(chan received)
-	go ex.receive(ctx, cancel, request, items)
+	go ex.receive(ctx, cancel, adapter, call, items)
 	defer func() {
 		cancel(nil)
 		for range items { //nolint:revive // wait for the receiver to exit
@@ -235,7 +255,7 @@ func (ex *exchange) relayStream(ctx context.Context, cancel context.CancelCauseF
 	interval := ex.server.config.KeepAliveInterval
 	silence := time.NewTimer(interval)
 	defer silence.Stop()
-	started, finish := false, false
+	stream, started := adapter.NewStream(), false
 	for {
 		var item received
 		var open bool
@@ -262,47 +282,43 @@ func (ex *exchange) relayStream(ctx context.Context, cancel context.CancelCauseF
 		case item.err != nil:
 			ex.abort(ctx, item.err, item.sent, started)
 			return
-		case string(item.event.Data) == "[DONE]":
-			if !finish {
+		}
+
+		chunks, done, err := stream.Translate(item.event)
+		if err != nil {
+			ex.abort(ctx, nil, true, started)
+			return
+		}
+		for _, chunk := range chunks {
+			if chunk.Usage != nil {
+				ex.usage = chunk.Usage
+			}
+			if !includeUsage {
+				chunk.Usage = nil
+				if len(chunk.Choices) == 0 {
+					continue
+				}
+			}
+			chunk.ID, chunk.Model = "chatcmpl-"+ex.requestID, ex.route.Alias.Name
+			data, err := json.Marshal(chunk)
+			if err != nil {
 				ex.abort(ctx, nil, true, started)
 				return
 			}
+			if err := ex.sendEvent("data: " + string(data) + "\n\n"); err != nil {
+				ex.outcome = ex.writeFailure(err)
+				return
+			}
+			started = true
+			silence.Reset(interval)
+		}
+		if done {
 			ex.outcome = outcomeCompleted
 			if err := ex.sendEvent("data: [DONE]\n\n"); err != nil {
 				ex.outcome = ex.writeFailure(err)
 			}
 			return
 		}
-
-		var chunk api.Chunk
-		if json.Unmarshal(item.event.Data, &chunk) != nil || chunk.Error != nil {
-			ex.abort(ctx, nil, true, started)
-			return
-		}
-		if chunk.Usage != nil {
-			ex.usage = chunk.Usage
-		}
-		for _, choice := range chunk.Choices {
-			finish = finish || choice.FinishReason != nil
-		}
-		if !includeUsage {
-			chunk.Usage = nil
-			if len(chunk.Choices) == 0 {
-				continue
-			}
-		}
-		chunk.ID, chunk.Model = "chatcmpl-"+ex.requestID, ex.route.Alias.Name
-		data, err := json.Marshal(chunk)
-		if err != nil {
-			ex.abort(ctx, nil, true, started)
-			return
-		}
-		if err := ex.sendEvent("data: " + string(data) + "\n\n"); err != nil {
-			ex.outcome = ex.writeFailure(err)
-			return
-		}
-		started = true
-		silence.Reset(interval)
 	}
 }
 
