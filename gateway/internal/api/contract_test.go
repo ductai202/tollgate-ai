@@ -58,7 +58,7 @@ func TestContractListsExactlyTheErrorCodes(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, match := range regexp.MustCompile(`Code: "(\w+)"`).FindAllSubmatch(source, -1) {
+		for _, match := range regexp.MustCompile(`(?:Code: |limited\()"(\w+)"`).FindAllSubmatch(source, -1) {
 			found[string(match[1])] = true
 		}
 	}

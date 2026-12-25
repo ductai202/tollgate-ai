@@ -1,0 +1,21 @@
+sequenceDiagram
+  autonumber
+  participant A as Administrator
+  participant K as Control plane
+  participant D as PostgreSQL
+  participant R as Redis
+  participant G as Gateways
+  A->>K: Revoke a key
+  K->>D: One transaction: key revoked, audit event, outbox row
+  K-->>A: Done
+  par Fast path, usually under 1 s
+    loop About every 500 ms
+      K->>D: Take the lock, read unsent rows in order
+    end
+    K->>R: SET revoked:key:… for 24 h
+    K->>D: Mark the row as sent
+    G->>R: admit.lua finds the marker, answers "revoked"
+  and Backup, every 5 s
+    G->>K: Poll the snapshot
+    K-->>G: A snapshot without the key
+  end

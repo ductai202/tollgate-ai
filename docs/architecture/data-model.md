@@ -39,7 +39,7 @@ erDiagram
 | `routing_draft` | `id`, `content`, `updated_at`, `row_version` | One row. `content` holds the deployments, prices, and aliases as one document |
 | `policy_versions` | `version`, `content`, `publisher_issuer`, `publisher_subject`, `published_at`, `rolled_back_from` | `PK (version)`. Rows are never updated. Routing only, never keys |
 | `policy_counter` | `id`, `version`, `changed_at` | One row. Raised by every change that a snapshot can show |
-| `limits` (Phase 5) | `tenant_id`, `scope_type`, `scope_id`, `rpm`, `burst`, `tpm`, `concurrency`, `monthly_budget_micro_usd` | `PK (scope_type, scope_id)` |
+| `limits` (Phase 5) | `tenant_id`, `scope_type`, `scope_id`, `rpm`, `burst`, `tpm`, `concurrency`, `row_version`. Phase 5b adds `monthly_budget_micro_usd` | `PK (scope_type, scope_id)`. A null value is no limit, and 0 blocks |
 
 Routing was first designed as five tables. [ADR-0010](../adr/0010-policy-versions.md) explains why it is one document.
 
@@ -59,7 +59,7 @@ Routing was first designed as five tables. [ADR-0010](../adr/0010-policy-version
 | Table | Key columns | Constraints |
 | --- | --- | --- |
 | `audit_events` | `id`, `tenant_id`, `actor_issuer`, `actor_subject`, `action`, `target`, `changes`, `trace_id`, `occurred_at` | `tenant_id` is null for routing changes. The application role has insert and select only |
-| `outbox` | `id`, `topic`, `payload`, `created_at`, `sent_at` | Used only to publish revocations to Redis. Moved to Phase 5, see the [Phase 4 design](control-plane.md#changes-to-the-approved-design) |
+| `outbox` (Phase 5) | `id`, `topic`, `payload`, `created_at`, `sent_at` | Used only to publish revocations to Redis. Requests may insert. Only the relay may read, mark, and delete |
 
 ### Later (Phase 8)
 
@@ -84,12 +84,12 @@ The brief lists organizations and tenants. In v1 the **tenant** is the single is
 
 | Key | Type | Purpose |
 | --- | --- | --- |
-| `hydrated` | String | Present only when counters are trustworthy |
+| `hydrated` (5c) | String | Present only when counters are trustworthy |
 | `revoked:{key\|project\|tenant}:{id}` | String, 24 h expiry | Revocation fast path |
 | `rate:{scope}:{id}`, `tokens:{scope}:{id}` | Hash | Token buckets, using Redis server time |
 | `inflight:{scope}:{id}` | Sorted set | Concurrency leases by expiry |
 | `budget:{scope}:{id}:{yyyymm}` | Hash | `spent` and `reserved`, in micro-USD |
-| `reservation:{request}:{attempt}` | Hash | State of one attempt |
+| `reservation:{request}:{attempt}` | String in 5a, hash from 5b | Estimated tokens of one open attempt |
 | `reservations:expiry` | Sorted set | Work list for the sweeper |
 | `usage-events` | Stream | Consumed by the control plane, deleted after commit |
 

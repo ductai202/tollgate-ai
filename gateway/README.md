@@ -44,6 +44,9 @@ All options are listed in [`internal/fakeprovider/provider.go`](internal/fakepro
 | `TOLLGATE_CONTROL_PLANE_TOKEN_FILE` | None | File with the service token. Required with the URL. Read for each poll |
 | `TOLLGATE_ALLOW_INSECURE_CONTROL_PLANE` | `false` | Allows HTTP to the control plane. Only for a private network |
 | `TOLLGATE_SNAPSHOT_FILE` | None | Policy from one file, for development. An invalid one stops startup |
+| `TOLLGATE_REDIS_URL` | None | Redis with the counters, as `rediss://host:port`. Required with a control plane. Without it, a snapshot file must not contain limits |
+| `TOLLGATE_REDIS_PASSWORD_FILE` | None | File with the password. Read for each new connection |
+| `TOLLGATE_ALLOW_INSECURE_REDIS` | `false` | Allows `redis://`, without TLS. Only for a private network |
 | `TOLLGATE_PROVIDER_HOSTS` | None | Hosts the gateway may call, separated by commas |
 | `TOLLGATE_ALLOW_INSECURE_FAKE` | `false` | Allows HTTP to the fake provider |
 | `TOLLGATE_CREDENTIALS_DIR` | None | Directory with one file per `credential_ref`. Required for a real provider. Read for each call, so a secret can be added or replaced at any time |
@@ -56,6 +59,14 @@ All options are listed in [`internal/fakeprovider/provider.go`](internal/fakepro
 `GET /policy` on the internal port shows the version, its age, why the last update failed, and each model that this gateway cannot call. The client of such a model only sees `503 no_healthy_deployment`. See the [review guide](../docs/guides/phase-4c-review.md) for the rules.
 
 ## Test
+
+The limits are tested against a real Redis. Without it, those tests are skipped:
+
+```sh
+docker run --detach --name tollgate-test-redis --publish 127.0.0.1:16379:6379 redis:8-alpine
+```
+
+`TOLLGATE_TEST_REDIS` selects another server. Never use one with real data.
 
 ```sh
 go test ./...
@@ -105,6 +116,7 @@ New to Go? [Reading the gateway code as a C# developer](../docs/guides/go-for-cs
 | `internal/server` | Request lifecycle, streaming, cancellation, shutdown |
 | `internal/api` | Public request, response, and error formats |
 | `internal/policy` | Snapshot validation, authentication, alias resolution, freshness |
+| `internal/admission` | Limits and revocation, with the scripts that run in Redis |
 | `internal/distribution` | Getting snapshots from the control plane |
 | `internal/provider` | Translation to and from each provider's format |
 | `internal/sse` | Bounded event-stream reader |

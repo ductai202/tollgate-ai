@@ -2,9 +2,9 @@
 
 An enterprise, multi-tenant AI gateway that gives applications and AI agents one secure, observable, cost-governed interface to multiple LLM providers.
 
-> **Status: Phase 4 done.** The Go gateway has adapters for OpenAI and Anthropic, tested with prepared responses. It has not been run against either real API yet. The control plane manages tenants, API keys, and versioned model routing, and running gateways pick up each change within seconds. There are no limits or budgets, so it is not ready for real use. The rest of this README describes the intended design.
+> **Status: Phase 5a done.** The Go gateway has adapters for OpenAI and Anthropic, tested with prepared responses. It has not been run against either real API yet. The control plane manages tenants, API keys, and versioned model routing, and running gateways pick up each change within seconds. Request, token, and concurrency limits hold across gateways, and a revoked key stops in about a second. There are no budgets and no usage ledger yet, so it is not ready for real use. The rest of this README describes the intended design.
 >
-> What has been tested, and how: [Phase 2](docs/evidence/phase-2.md), [Phase 3](docs/evidence/phase-3.md), and Phase [4a](docs/evidence/phase-4a.md), [4b](docs/evidence/phase-4b.md), and [4c](docs/evidence/phase-4c.md) evidence.
+> What has been tested, and how: [Phase 2](docs/evidence/phase-2.md), [Phase 3](docs/evidence/phase-3.md), and Phase [4a](docs/evidence/phase-4a.md), [4b](docs/evidence/phase-4b.md), [4c](docs/evidence/phase-4c.md), and [5a](docs/evidence/phase-5a.md) evidence.
 
 ## Try it
 
@@ -43,6 +43,7 @@ The data plane never calls the control plane synchronously per LLM request. It s
 - [Reading the gateway code as a C# developer](docs/guides/go-for-csharp-developers.md)
 - [Phase 3 review guide, with diagrams](docs/guides/phase-3-review.md)
 - [Phase 4 design](docs/architecture/control-plane.md) with diagrams in the review guides for [4a](docs/guides/phase-4a-review.md), [4b](docs/guides/phase-4b-review.md), and [4c](docs/guides/phase-4c-review.md)
+- [Phase 5 design](docs/architecture/limits-and-ledger.md), with diagrams in the review guide for [5a](docs/guides/phase-5a-review.md)
 
 ## Repository layout
 
@@ -68,7 +69,7 @@ Unit and integration tests live next to the code they cover.
 | 2 | Minimal Go gateway, fake provider, API contract | Done |
 | 3 | Real provider adapters and streaming correctness | Merged. Test against the real APIs still open |
 | 4 | .NET control plane, tenant and API-key management | Done |
-| 5 | Distributed quotas, budgets, usage ledger | Not started |
+| 5 | Distributed quotas, budgets, usage ledger | Limits done (5a). Budgets and ledger next |
 | 6 | Routing, retries, failover, circuit breakers | Not started |
 | 7 | Observability, fault injection, load testing | Not started |
 | 8 | Admin console, prompt registry, evaluation hooks | Not started |

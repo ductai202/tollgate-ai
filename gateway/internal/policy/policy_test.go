@@ -62,20 +62,20 @@ func TestParseAcceptsExample(t *testing.T) {
 
 func TestParseRejectsUnsafeSnapshots(t *testing.T) {
 	tests := map[string]struct{ old, new, want string }{
-		"unknown field":           {`"schema_version": 1,`, `"schema_version": 1, "extra": true,`, "extra"},
-		"newer schema":            {`"schema_version": 1`, `"schema_version": 2`, "schema_version"},
-		"missing version":         {`"version": 1,`, ``, "version"},
-		"allowlisted user info":   {`http://127.0.0.1:9090`, `http://127.0.0.1:9090@evil.test`, "base_url"},
-		"path in base URL":        {`127.0.0.1:9090`, `127.0.0.1:9090/admin`, "base_url"},
-		"unsupported scheme":      {`http://127`, `file://127`, "base_url"},
-		"malformed hash":          {`"secret_sha256": "`, `"secret_sha256": "zz`, "secret_sha256"},
-		"unknown tenant":          {`"tenant_id": "t_dev"`, `"tenant_id": "t_other"`, "t_other"},
-		"unknown alias on key":    {`"aliases": ["chat-default"]`, `"aliases": ["other"]`, "other"},
-		"unknown deployment":      {`{ "id": "d_fake", "priority": 1 }`, `{ "id": "d_other", "priority": 1 }`, "d_other"},
-		"unknown capability":      {`"tools",`, `"telepathy",`, "telepathy"},
-		"no output limit":         {`"default_max_output_tokens": 1024`, `"default_max_output_tokens": 0`, "default_max_output_tokens"},
-		"limits not enforced yet": {`"limits": []`, `"limits": [{"scope":"project","id":"p_dev","rpm":1}]`, "limits"},
-		"strategy not built yet":  {`"static"`, `"latency"`, "strategy"},
+		"unknown field":          {`"schema_version": 1,`, `"schema_version": 1, "extra": true,`, "extra"},
+		"newer schema":           {`"schema_version": 1`, `"schema_version": 2`, "schema_version"},
+		"missing version":        {`"version": 1,`, ``, "version"},
+		"allowlisted user info":  {`http://127.0.0.1:9090`, `http://127.0.0.1:9090@evil.test`, "base_url"},
+		"path in base URL":       {`127.0.0.1:9090`, `127.0.0.1:9090/admin`, "base_url"},
+		"unsupported scheme":     {`http://127`, `file://127`, "base_url"},
+		"malformed hash":         {`"secret_sha256": "`, `"secret_sha256": "zz`, "secret_sha256"},
+		"unknown tenant":         {`"tenant_id": "t_dev"`, `"tenant_id": "t_other"`, "t_other"},
+		"unknown alias on key":   {`"aliases": ["chat-default"]`, `"aliases": ["other"]`, "other"},
+		"unknown deployment":     {`{ "id": "d_fake", "priority": 1 }`, `{ "id": "d_other", "priority": 1 }`, "d_other"},
+		"unknown capability":     {`"tools",`, `"telepathy",`, "telepathy"},
+		"no output limit":        {`"default_max_output_tokens": 1024`, `"default_max_output_tokens": 0`, "default_max_output_tokens"},
+		"limits without Redis":   {`"limits": []`, `"limits": [{"scope":"project","id":"p_dev","rpm":1}]`, "Redis"},
+		"strategy not built yet": {`"static"`, `"latency"`, "strategy"},
 		"fallback not built yet": {
 			`[{ "id": "d_fake", "priority": 1 }]`,
 			`[{ "id": "d_fake", "priority": 1 }, { "id": "d_fake", "priority": 2 }]`, "exactly one",
@@ -93,6 +93,47 @@ func TestParseRejectsUnsafeSnapshots(t *testing.T) {
 				t.Errorf("error %q does not mention %q", err, test.want)
 			}
 		})
+	}
+}
+
+func TestLimits(t *testing.T) {
+	parse := func(limits string) (*Snapshot, error) {
+		options := devOptions
+		options.EnforceLimits = true
+		return Parse([]byte(replace(t, example(t), `"limits": []`, `"limits": [`+limits+`]`)), options)
+	}
+	for limit, want := range map[string]string{
+		`{"scope":"key","id":"k_dev","rpm":0,"burst":0,"tpm":1000000000,"concurrency":0}`: "",
+		`{"scope":"project","id":"p_dev","rpm":0,"burst":5}`:                              "", // paused
+		`{"scope":"project","id":"p_other","rpm":60,"burst":1}`:                           "", // a project without keys
+		`{"scope":"tenant","id":"t_dev"}`:                                                 "",
+		`{"scope":"tenant","id":"t_other","rpm":1}`:                                       "unknown",
+		`{"scope":"key","id":"k_other","rpm":1}`:                                          "unknown",
+		`{"scope":"project","id":"","rpm":1}`:                                             "unknown",
+		`{"scope":"region","id":"t_dev","rpm":1}`:                                         "unknown",
+		`{"scope":"tenant","id":"t_dev","rpm":-1}`:                                        "range",
+		`{"scope":"tenant","id":"t_dev","tpm":1000000001}`:                                "range",
+		`{"scope":"tenant","id":"t_dev","burst":5}`:                                       "burst",
+		`{"scope":"tenant","id":"t_dev","rpm":5,"burst":0}`:                               "burst",
+		`{"scope":"tenant","id":"t_dev","monthly_budget_micro_usd":1}`:                    "budget",
+		`{"scope":"tenant","id":"t_dev"},{"scope":"tenant","id":"t_dev"}`:                 "tenant:t_dev",
+	} {
+		_, err := parse(limit)
+		if (want == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), want)) {
+			t.Errorf("%s: error = %v, want one about %q", limit, err, want)
+		}
+	}
+
+	s, err := parse(`{"scope":"key","id":"k_dev","rpm":7},{"scope":"project","id":"p_other","rpm":1}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scopes := s.LimitsFor(&s.Keys[0])
+	if len(scopes) != 3 || scopes[0].name() != "tenant:t_dev" || scopes[1].name() != "project:p_dev" || scopes[2].name() != "key:k_dev" {
+		t.Fatalf("scopes = %+v", scopes)
+	}
+	if scopes[0].RPM != nil || scopes[1].RPM != nil || scopes[2].RPM == nil || *scopes[2].RPM != 7 {
+		t.Errorf("limits = %+v", scopes)
 	}
 }
 

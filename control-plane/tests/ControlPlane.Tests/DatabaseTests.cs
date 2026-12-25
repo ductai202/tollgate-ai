@@ -13,7 +13,15 @@ namespace Tollgate.ControlPlane.Tests;
 /// <summary>The second layer of INV-01. These tests skip the API and talk to PostgreSQL as the application's role.</summary>
 public sealed class DatabaseTests(PostgresServer server)
 {
-    private static readonly string[] TenantTables = ["api_keys", "audit_events", "memberships", "projects"];
+    private static readonly string[] TenantTables = ["api_keys", "audit_events", "limits", "memberships", "projects"];
+
+    private async Task<World> LimitedWorld()
+    {
+        var world = await World.CreateAsync(server.Api);
+        var limited = await server.Api.As(world.Admin).SendAsync("PUT", world.ProjectPath + "/limits", new { rpm = 10 }, "\"0\"");
+        Assert.Equal(HttpStatusCode.OK, limited.Status);
+        return world;
+    }
 
     private async Task<T> AsApp<T>(string? tenant, Func<NpgsqlConnection, Task<T>> work)
     {
@@ -68,7 +76,7 @@ public sealed class DatabaseTests(PostgresServer server)
     [Fact]
     public async Task Without_a_tenant_there_are_no_rows()
     {
-        await World.CreateAsync(server.Api);
+        await LimitedWorld();
         foreach (var table in TenantTables.Append("tenants"))
         {
             Assert.Equal(0, await AsApp(null, c => Count(c, table)));
@@ -79,7 +87,7 @@ public sealed class DatabaseTests(PostgresServer server)
     [Fact]
     public async Task A_query_without_a_filter_sees_only_its_tenant()
     {
-        World a = await World.CreateAsync(server.Api), b = await World.CreateAsync(server.Api);
+        World a = await LimitedWorld(), b = await LimitedWorld();
         foreach (var table in TenantTables)
         {
             Assert.True(await AsApp(a.Tenant, c => Count(c, table)) > 0);
@@ -87,6 +95,7 @@ public sealed class DatabaseTests(PostgresServer server)
         }
         Assert.Equal(1, await AsApp(a.Tenant, c => Count(c, "tenants")));
         Assert.Equal(0, await AsApp(a.Tenant, c => Execute(c, $"UPDATE projects SET name = 'stolen' WHERE id = '{b.Project}'")));
+        Assert.Equal(0, await AsApp(a.Tenant, c => Execute(c, $"UPDATE limits SET rpm = NULL WHERE scope_id = '{b.Project}'")));
         Assert.Equal(0, await AsApp(a.Tenant, c => Execute(c, $"DELETE FROM memberships WHERE id = '{b.Member}'")));
     }
 
@@ -97,6 +106,12 @@ public sealed class DatabaseTests(PostgresServer server)
         var policy = await Assert.ThrowsAsync<PostgresException>(() => AsApp(a.Tenant, c => Execute(c,
             $"INSERT INTO projects (id, tenant_id, name, status, created_at, row_version) VALUES ('prj_x', '{b.Tenant}', 'x', 'active', now(), 1)")));
         Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, policy.SqlState);
+        var limit = await Assert.ThrowsAsync<PostgresException>(() => AsApp(a.Tenant, c => Execute(c,
+            $"INSERT INTO limits (tenant_id, scope_type, scope_id, rpm, row_version) VALUES ('{b.Tenant}', 'project', '{b.Project}', 0, 1)")));
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, limit.SqlState);
+        var wrong = await Assert.ThrowsAsync<PostgresException>(() => AsApp(a.Tenant, c => Execute(c,
+            $"INSERT INTO limits (tenant_id, scope_type, scope_id, rpm, row_version) VALUES ('{a.Tenant}', 'tenant', '{b.Tenant}', 0, 1)")));
+        Assert.Equal(PostgresErrorCodes.CheckViolation, wrong.SqlState);
 
         // The tenant is right but the project is not. Foreign keys ignore row-level security, so the key itself must hold the tenant.
         var foreign = await Assert.ThrowsAsync<PostgresException>(() => AsApp(a.Tenant, c => Execute(c, $"""
@@ -123,7 +138,32 @@ public sealed class DatabaseTests(PostgresServer server)
         });
     }
 
+    [Fact]
+    public async Task Only_the_relay_can_read_or_mark_messages()
+    {
+        var world = await World.CreateAsync(server.Api);
+        await server.Api.As(world.Admin).PostAsync(world.KeyPath + "/revoke");
+        await AsApp(world.Tenant, async c =>
+        {
+            await Execute(c, "SELECT set_config('app.platform', 'on', true), set_config('app.compiler', 'on', true)");
+            Assert.Equal(0, await Count(c, "outbox"));
+            Assert.Equal(0, await Execute(c, "UPDATE outbox SET sent_at = now()"));
+            Assert.Equal(0, await Execute(c, "DELETE FROM outbox"));
+            return 0;
+        });
+        await using var db = NewDb();
+        await using var transaction = await db.Database.BeginTransactionAsync();
+        await db.UseRelayAsync(CancellationToken.None);
+        Assert.True(await db.Outbox.AnyAsync(m => m.SentAt == null));
+        // If the relay's machine disappears, its lock must not stay.
+        Assert.Equal("30s", (await db.Database.SqlQuery<string>($"SELECT current_setting('idle_in_transaction_session_timeout') AS \"Value\"").ToListAsync()).Single());
+    }
+
     [Theory]
+    [InlineData("INSERT INTO outbox (topic, payload, created_at, sent_at) VALUES ('revoked', '{}', now(), now())")]
+    [InlineData("UPDATE outbox SET payload = '{}'")]
+    [InlineData("DELETE FROM limits")]
+    [InlineData("UPDATE limits SET scope_id = scope_id")]
     [InlineData("UPDATE audit_events SET action = 'x'")]
     [InlineData("DELETE FROM audit_events")]
     [InlineData("TRUNCATE audit_events")]

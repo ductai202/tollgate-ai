@@ -11,7 +11,7 @@ using Tollgate.ControlPlane.Snapshots;
 
 namespace Tollgate.ControlPlane.Tests;
 
-/// <summary>A database of its own, because the routing is shared by all tenants.</summary>
+/// <summary>A database of its own for a class of tests, because the routing and the policy version are shared by all tenants.</summary>
 public sealed class RoutingDatabase(PostgresServer server) : IAsyncLifetime
 {
     public ControlPlaneApi Api { get; private set; } = null!;
@@ -20,8 +20,16 @@ public sealed class RoutingDatabase(PostgresServer server) : IAsyncLifetime
 
     public async ValueTask InitializeAsync()
     {
-        (AppConnection, AdminConnection) = await server.NewDatabaseAsync("routing");
+        (AppConnection, AdminConnection) = await server.NewDatabaseAsync($"routing_{Guid.NewGuid():N}");
         Api = new ControlPlaneApi(AppConnection);
+    }
+
+    /// <summary>What a gateway would get now.</summary>
+    public async Task<Snapshot> Compile()
+    {
+        await using var scope = Api.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<ControlPlaneDb>();
+        return SnapshotCompiler.Compile(await SnapshotReader.ReadAsync(db, CancellationToken.None), DateTimeOffset.UtcNow);
     }
 
     public ValueTask DisposeAsync() => Api.DisposeAsync();
@@ -80,12 +88,7 @@ public sealed class RoutingTests(RoutingDatabase database) : IClassFixture<Routi
         return reply.Json.GetProperty("version").GetInt64();
     }
 
-    private async Task<Snapshot> Compile()
-    {
-        await using var scope = database.Api.Services.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<ControlPlaneDb>();
-        return SnapshotCompiler.Compile(await SnapshotReader.ReadAsync(db, CancellationToken.None), DateTimeOffset.UtcNow);
-    }
+    private Task<Snapshot> Compile() => database.Compile();
 
     private async Task<(World World, Client Admin)> WorldWith(params string[] aliases)
     {
@@ -290,6 +293,10 @@ public sealed class RoutingTests(RoutingDatabase database) : IClassFixture<Routi
         await Change("tenant aliases", () => Edit(Platform, world.TenantPath, new { allowed_aliases = new[] { "chat" } }));
         await Change("regions", () => Edit(Platform, world.TenantPath, new { allowed_regions = new[] { "us" } }));
         await Change("retention", () => Edit(Platform, world.TenantPath, new { allowed_retention = new[] { "30d" } }));
+        await Change("tenant limits", () => Platform.SendAsync("PUT", world.TenantPath + "/limits", new { rpm = 9 }, "\"0\""));
+        await Change("project limits", () => admin.SendAsync("PUT", world.ProjectPath + "/limits", new { rpm = 8 }, "\"0\""));
+        await Change("key limits", () => admin.SendAsync("PUT", world.KeyPath + "/limits", new { rpm = 7 }, "\"0\""));
+        await Change("other key limits", () => admin.SendAsync("PUT", world.KeyPath + "/limits", new { tpm = 7 }, "\"1\""));
         await Change("new key", () => admin.PostAsync(world.ProjectPath + "/keys", new { name = "second" }));
         await Change("rotation", () => admin.PostAsync(world.KeyPath + "/rotate", new { }));
         await Change("new tenant", () => Platform.PostAsync("/tenants", new { name = World.Unique("T"), allowed_regions = new[] { "eu" }, allowed_retention = new[] { "zero" } }));
@@ -407,6 +414,7 @@ public sealed class RoutingTests(RoutingDatabase database) : IClassFixture<Routi
             // The compiler setting reads, and only what a snapshot needs.
             ("SELECT count(*) FROM set_config('app.compiler', 'on', true) a, set_config('app.tenant_id', '', true) b", 1L),
             ("SELECT count(*) FROM routing_draft", 0L), ("SELECT count(*) FROM memberships", 0L), ("SELECT count(*) FROM audit_events", 0L),
+            ("WITH changed AS (UPDATE limits SET rpm = 1 RETURNING 1) SELECT count(*) FROM changed", 0L),
             ("WITH changed AS (UPDATE projects SET name = 'x' RETURNING 1) SELECT count(*) FROM changed", 0L),
             ("WITH changed AS (UPDATE api_keys SET revoked_at = now() RETURNING 1) SELECT count(*) FROM changed", 0L),
         })
@@ -487,6 +495,16 @@ public sealed class RoutingTests(RoutingDatabase database) : IClassFixture<Routi
             RevokedAt = revoked,
             Aliases = ["chat-default", "chat-large", "left-the-routing", "not-for-this-tenant"],
         };
+        Limit Limit(Scope scope, string of, string tenant, long? rpm = null, long? burst = null, long? tpm = null, long? concurrency = null) => new()
+        {
+            TenantId = tenant,
+            ScopeType = scope,
+            ScopeId = of,
+            Rpm = rpm,
+            Burst = burst,
+            Tpm = tpm,
+            Concurrency = concurrency,
+        };
         Deployment Model(string name, string provider, string url, string credential) => new(name, provider, "eu", url, "model-1", credential, "zero", 128_000,
             RoutingRules.Capabilities[provider], new Price(1_000_000, 4_000_000) { Version = 7 });
         ModelAlias Alias(string name, string target) => new(name, "static", 1024, false, [new AliasTarget(target, 1)]);
@@ -498,9 +516,15 @@ public sealed class RoutingTests(RoutingDatabase database) : IClassFixture<Routi
 
         var snapshot = SnapshotCompiler.Compile(new SnapshotInput(12, time, routing,
             [Tenant("t_acme"), Tenant("t_paused", Status.Disabled)],
-            [Project("p_app", "t_acme"), Project("p_paused", "t_acme", Status.Disabled), Project("p_other", "t_paused")],
+            [Project("p_app", "t_acme"), Project("p_empty", "t_acme"), Project("p_paused", "t_acme", Status.Disabled), Project("p_other", "t_paused")],
             [Key(id, "t_acme", "p_app"), Key("k_revoked", "t_acme", "p_app", time), Key("k_expired", "t_acme", "p_app", days: 0),
-                Key("k_paused_project", "t_acme", "p_paused"), Key("k_paused_tenant", "t_paused", "p_other")]), time);
+                Key("k_paused_project", "t_acme", "p_paused"), Key("k_paused_tenant", "t_paused", "p_other")],
+            // In the wrong order, and with limits of everything that is left out.
+            [Limit(Scope.Key, id, "t_acme", concurrency: 0), Limit(Scope.Key, "k_revoked", "t_acme", 1), Limit(Scope.Key, "k_expired", "t_acme", 1),
+                Limit(Scope.Key, "k_paused_project", "t_acme", 1), Limit(Scope.Key, "k_paused_tenant", "t_paused", 1),
+                Limit(Scope.Project, "p_empty", "t_acme"), Limit(Scope.Project, "p_app", "t_acme", rpm: 300, tpm: 100_000),
+                Limit(Scope.Project, "p_paused", "t_acme", 1), Limit(Scope.Project, "p_other", "t_paused", 1),
+                Limit(Scope.Tenant, "t_paused", "t_paused", 1), Limit(Scope.Tenant, "t_acme", "t_acme", 600, 1000, 200_000, 50)]), time);
         var actual = JsonNode.Parse(snapshot.ToJson())!;
 
         var file = Repository.PathTo("contracts/snapshot/examples/compiled.json");

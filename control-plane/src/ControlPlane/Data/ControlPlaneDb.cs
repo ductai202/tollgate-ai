@@ -15,6 +15,8 @@ public sealed class ControlPlaneDb(DbContextOptions<ControlPlaneDb> options) : D
     public DbSet<Membership> Memberships => Set<Membership>();
     public DbSet<Project> Projects => Set<Project>();
     public DbSet<ApiKey> ApiKeys => Set<ApiKey>();
+    public DbSet<Limit> Limits => Set<Limit>();
+    public DbSet<OutboxMessage> Outbox => Set<OutboxMessage>();
     public DbSet<AuditEvent> AuditEvents => Set<AuditEvent>();
     public DbSet<RoutingDraft> RoutingDrafts => Set<RoutingDraft>();
     public DbSet<PolicyVersion> PolicyVersions => Set<PolicyVersion>();
@@ -43,6 +45,17 @@ public sealed class ControlPlaneDb(DbContextOptions<ControlPlaneDb> options) : D
     {
         RequireTransaction();
         await Database.ExecuteSqlAsync($"SELECT set_config('app.compiler', 'on', true)", cancel);
+    }
+
+    /// <summary>
+    /// Lets the current transaction read the outbox and mark what was sent. PostgreSQL ends the transaction if this
+    /// process disappears, for example with its machine. Otherwise its lock could keep every other relay out for hours.
+    /// </summary>
+    public async Task UseRelayAsync(CancellationToken cancel)
+    {
+        RequireTransaction();
+        await Database.ExecuteSqlAsync(
+            $"SELECT set_config('app.relay', 'on', true), set_config('idle_in_transaction_session_timeout', '30s', true)", cancel);
     }
 
     /// <summary>
@@ -90,6 +103,7 @@ public sealed class ControlPlaneDb(DbContextOptions<ControlPlaneDb> options) : D
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
         configurationBuilder.Properties<Status>().HaveConversion<SnakeCaseEnumConverter<Status>>();
+        configurationBuilder.Properties<Scope>().HaveConversion<SnakeCaseEnumConverter<Scope>>();
         configurationBuilder.Properties<TenantRole>().HaveConversion<SnakeCaseEnumConverter<TenantRole>>();
     }
 
@@ -128,6 +142,25 @@ public sealed class ControlPlaneDb(DbContextOptions<ControlPlaneDb> options) : D
             e.HasOne<ApiKey>().WithMany().HasForeignKey(x => new { x.TenantId, x.ProjectId, x.RotatedFrom })
                 .HasPrincipalKey(x => new { x.TenantId, x.ProjectId, x.Id }).OnDelete(DeleteBehavior.Restrict);
             e.HasQueryFilter(x => x.TenantId == tenantId);
+        });
+        modelBuilder.Entity<Limit>(e =>
+        {
+            e.ToTable("limits", t =>
+            {
+                t.HasCheckConstraint("ck_limits_scope_type", "scope_type IN ('tenant', 'project', 'key')");
+                t.HasCheckConstraint("ck_limits_own_tenant", "scope_type <> 'tenant' OR scope_id = tenant_id");
+            });
+            e.HasKey(x => new { x.ScopeType, x.ScopeId });
+            e.HasOne<Tenant>().WithMany().HasForeignKey(x => x.TenantId).OnDelete(DeleteBehavior.Restrict);
+            e.HasQueryFilter(x => x.TenantId == tenantId);
+        });
+        modelBuilder.Entity<OutboxMessage>(e =>
+        {
+            e.ToTable("outbox", t => t.HasCheckConstraint("ck_outbox_topic", $"topic IN ('{OutboxMessage.Revoked}', '{OutboxMessage.Restored}')"));
+            e.Property(x => x.Id).UseIdentityAlwaysColumn();
+            e.Property(x => x.Payload).HasColumnType("jsonb");
+            // The relay asks twice a second, and almost every row is already sent.
+            e.HasIndex(x => x.Id).HasDatabaseName("IX_outbox_unsent").HasFilter("sent_at IS NULL");
         });
         modelBuilder.Entity<AuditEvent>(e =>
         {

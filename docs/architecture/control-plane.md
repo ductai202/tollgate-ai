@@ -185,7 +185,7 @@ Reading the design again showed these problems. They need approval too.
 ## Known limits after Phase 4
 
 - If the identity provider is down when the control plane starts, valid tokens get 401, not 503.
-- A revoked key works for a few more seconds, and up to 15 minutes if a gateway cannot reach the control plane.
+- A revoked key works for a few more seconds, and up to 15 minutes if a gateway cannot reach the control plane. Phase 5a adds a [fast path through Redis](limits-and-ledger.md#fast-revocation).
 - The control plane does not know a gateway's own list of allowed provider hosts, so one of its models may be switched off there. Only that gateway's log and `/policy` show it.
 - The routing document can be at most 1 MiB, which is about 1,000 models.
 - Until a new provider credential is on a gateway, its models give 503 there.

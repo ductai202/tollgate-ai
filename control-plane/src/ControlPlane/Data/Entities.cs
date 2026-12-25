@@ -6,6 +6,9 @@ public enum Status { Active, Disabled }
 /// <summary>Ordered from least to most powerful.</summary>
 public enum TenantRole { TenantViewer, TenantAdmin }
 
+/// <summary>What a limit or a revocation applies to, from the widest to the narrowest.</summary>
+public enum Scope { Tenant, Project, Key }
+
 /// <summary>Rows that belong to one tenant. Both isolation layers rely on this column.</summary>
 public interface ITenantOwned { string TenantId { get; } }
 
@@ -63,6 +66,31 @@ public sealed class ApiKey : ITenantOwned, IVersioned, IPolicyInput
     public DateTimeOffset? RotatedAt { get; set; }
     public string? RotatedFrom { get; init; }
     public long RowVersion { get; set; } = 1;
+}
+
+/// <summary>The limits of one tenant, project, or key. Null is no limit of that kind, and 0 blocks.</summary>
+public sealed class Limit : ITenantOwned, IVersioned, IPolicyInput
+{
+    public required string TenantId { get; init; }
+    public required Scope ScopeType { get; init; }
+    public required string ScopeId { get; init; }
+    public long? Rpm { get; set; }
+    /// <summary>The size of the request bucket. Null means as large as <see cref="Rpm"/>.</summary>
+    public long? Burst { get; set; }
+    public long? Tpm { get; set; }
+    public long? Concurrency { get; set; }
+    public long RowVersion { get; set; } = 1;
+}
+
+/// <summary>A message for Redis, saved in the transaction of the change it is about.</summary>
+public sealed class OutboxMessage
+{
+    public const string Revoked = "revoked", Restored = "restored";
+    public long Id { get; init; }
+    public required string Topic { get; init; }
+    public required string Payload { get; init; }
+    public required DateTimeOffset CreatedAt { get; init; }
+    public DateTimeOffset? SentAt { get; init; }
 }
 
 public sealed class AuditEvent

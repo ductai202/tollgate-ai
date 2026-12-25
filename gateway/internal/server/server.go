@@ -8,12 +8,14 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"sync"
 	"sync/atomic"
 	"time"
 
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/ductai202/tollgate-ai/gateway/internal/admission"
 	"github.com/ductai202/tollgate-ai/gateway/internal/policy"
 )
 
@@ -26,6 +28,8 @@ type Config struct {
 	KeepAliveInterval   time.Duration // silence toward the client before a comment
 	WriteTimeout        time.Duration // one write to the client
 	DrainTimeout        time.Duration // active requests during shutdown
+	AdmissionTimeout    time.Duration // one question to the counters
+	SettleTimeout       time.Duration // trying again to close a reservation
 	MaxRequestBytes     int64
 	MaxResponseBytes    int64 // non-streaming provider response
 	MaxEventBytes       int   // one streaming event
@@ -41,6 +45,8 @@ func DefaultConfig() Config {
 		KeepAliveInterval:   10 * time.Second,
 		WriteTimeout:        30 * time.Second,
 		DrainTimeout:        25 * time.Second,
+		AdmissionTimeout:    time.Second,
+		SettleTimeout:       time.Minute,
 		MaxRequestBytes:     2 << 20,
 		MaxResponseBytes:    16 << 20,
 		MaxEventBytes:       1 << 20,
@@ -59,6 +65,7 @@ type Server struct {
 	config      Config
 	policies    *policy.Store
 	credentials Credentials
+	gate        Gate
 	logger      *slog.Logger
 	tracer      trace.Tracer
 	traces      propagation.TextMapPropagator
@@ -67,23 +74,39 @@ type Server struct {
 	ready       atomic.Bool
 	life        context.Context // cancelled when the drain window ends
 	endLife     context.CancelFunc
+	unsettled   sync.WaitGroup // reservations that are closed after their request
+	settling    chan struct{}  // one place for each of them
+	doubtful    chan struct{}  // and for each admission that may have reserved something
 }
 
 // Credentials returns the provider secret for a credential_ref. Its errors must
 // not contain the secret.
 type Credentials func(ref string) (string, error)
 
+// mostUnsettled is how many reservations may wait to be closed in the background.
+const mostUnsettled = 1000
+
+// Gate decides whether a request may start, and learns what it really used.
+type Gate interface {
+	Admit(ctx context.Context, request admission.Request) (admission.Decision, error)
+	Close(ctx context.Context, request admission.Request, used int64) error
+}
+
 // New returns a server that enforces the policy in the store. It asks for a
-// credential on each call, so a secret can be added or replaced at any time.
-func New(config Config, policies *policy.Store, credentials Credentials, logger *slog.Logger, tracers trace.TracerProvider) *Server {
+// credential on each call, so a secret can be added or replaced at any time. A
+// nil gate admits everything, which is only right for policy without limits.
+func New(config Config, policies *policy.Store, credentials Credentials, gate Gate, logger *slog.Logger, tracers trace.TracerProvider) *Server {
 	s := &Server{
 		config:      config,
 		policies:    policies,
 		credentials: credentials,
+		gate:        gate,
 		logger:      logger,
 		tracer:      tracers.Tracer("github.com/ductai202/tollgate-ai/gateway"),
 		traces:      propagation.TraceContext{},
 		upstream:    newUpstreamClient(config),
+		settling:    make(chan struct{}, mostUnsettled),
+		doubtful:    make(chan struct{}, mostUnsettled/10),
 	}
 	s.life, s.endLife = context.WithCancel(context.Background())
 	mux := http.NewServeMux()
@@ -122,6 +145,7 @@ func (s *Server) Shutdown() {
 			_ = s.public.Close()
 		}
 	}
+	s.unsettled.Wait() // short, because endLife stops the waiting between attempts
 	s.upstream.CloseIdleConnections()
 }
 

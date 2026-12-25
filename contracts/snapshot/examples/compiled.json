@@ -15,7 +15,27 @@
       ]
     }
   ],
-  "limits": [],
+  "limits": [
+    {
+      "scope": "tenant",
+      "id": "t_acme",
+      "rpm": 600,
+      "burst": 1000,
+      "tpm": 200000,
+      "concurrency": 50
+    },
+    {
+      "scope": "project",
+      "id": "p_app",
+      "rpm": 300,
+      "tpm": 100000
+    },
+    {
+      "scope": "key",
+      "id": "key_example_1",
+      "concurrency": 0
+    }
+  ],
   "tenants": [
     {
       "id": "t_acme",

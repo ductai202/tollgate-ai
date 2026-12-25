@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/ductai202/tollgate-ai/gateway/internal/admission"
 	"github.com/ductai202/tollgate-ai/gateway/internal/api"
 )
 
@@ -20,6 +21,30 @@ func errPolicyExpired() *api.Error {
 // tells how the gateway is set up.
 func errSwitchedOff() *api.Error {
 	return &api.Error{Status: http.StatusServiceUnavailable, Type: "provider_error", Code: "no_healthy_deployment", NoRetry: true, Message: "This model is not set up on this gateway."}
+}
+
+func errAdmissionUnavailable() *api.Error {
+	return &api.Error{Status: http.StatusServiceUnavailable, Type: "api_error", Code: "admission_unavailable", RetryAfter: time.Second, Message: "The gateway cannot check limits now, so it cannot accept requests."}
+}
+
+// errLimit maps a refused admission. A revoked key looks like any other invalid one.
+func errLimit(decision admission.Decision) *api.Error {
+	limited := func(code, message string) *api.Error {
+		wait := (decision.RetryAfter + time.Second - 1).Truncate(time.Second) // whole seconds, never too short
+		return &api.Error{Status: http.StatusTooManyRequests, Type: "rate_limit_error", Code: code, Message: message, RetryAfter: wait, NoRetry: wait == 0}
+	}
+	switch decision.Refused {
+	case admission.Revoked:
+		return errInvalidKey()
+	case admission.Concurrency:
+		return limited("concurrency_limited", "Too many requests are running at once.")
+	case admission.Rate:
+		return limited("rate_limited", "Too many requests per minute.")
+	case admission.Tokens:
+		return limited("token_rate_limited", "Too many tokens per minute. The input and the output limit both count.")
+	default:
+		return errAdmissionUnavailable()
+	}
 }
 
 func errNotFound() *api.Error {

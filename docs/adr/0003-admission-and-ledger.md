@@ -41,15 +41,15 @@ Limits must hold across replicas with low latency. Usage must be durable and aud
 
 ## Implementation
 
-Built today: no admission, reservation, or ledger.
+Built in Phase 5a: rates and concurrency.
 
-- `validate` in [policy.go](../../gateway/internal/policy/policy.go) refuses a snapshot that contains limits.
-- `record` in [exchange.go](../../gateway/internal/server/exchange.go) logs the token counts a provider reports. This is a log line, not a ledger.
+- [admit.lua](../../gateway/internal/admission/admit.lua) checks revocation, concurrency, request rate, and token rate at three scopes, then reserves for the attempt. [close.lua](../../gateway/internal/admission/close.lua) replaces the estimate by the real tokens, once.
+- `admit` and `settle` in [reserve.go](../../gateway/internal/server/reserve.go) call them around the provider call. Without an answer from Redis within a second, the client gets 503.
 
-Designed, not built. Planned for Phase 5:
+Designed, not built:
 
-- One Lua script checks revocation, concurrency, request rate, token rate, and budget, then reserves for the attempt. A missing `hydrated` marker blocks admission.
-- Settlement adjusts the counters and appends to the `usage-events` stream. The control plane inserts into the ledger and acknowledges after the commit. A sweeper marks stale reservations uncertain. See [Admission and budgets](../architecture/README.md#admission-and-budgets).
+- **Phase 5b:** budgets in the same scripts, the `usage-events` stream, and the ledger.
+- **Phase 5c:** the `hydrated` marker that blocks admission, the sweeper for stale reservations, and rebuilding. See [Limits, budgets, and ledger](../architecture/limits-and-ledger.md).
 
 ## Consequences
 

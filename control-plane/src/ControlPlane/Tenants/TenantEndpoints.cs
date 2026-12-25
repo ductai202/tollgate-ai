@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Tollgate.ControlPlane.Access;
 using Tollgate.ControlPlane.Audit;
 using Tollgate.ControlPlane.Data;
+using Tollgate.ControlPlane.Revocation;
 using Tollgate.ControlPlane.Routing;
 
 namespace Tollgate.ControlPlane.Tenants;
@@ -93,6 +94,7 @@ public static class TenantEndpoints
         {
             return unknown;
         }
+        var before = row.Status;
         var changes = new Changes()
             .Apply("name", body.Name, row.Name, v => row.Name = v)
             .Apply("status", body.Status, row.Status, v => row.Status = v)
@@ -103,6 +105,10 @@ public static class TenantEndpoints
         {
             audit.Record(tenant, "tenant.updated", tenant, changes);
             await db.SaveChangesAsync(cancel);
+            if (row.Status != before)
+            {
+                await Outbox.AddAsync(db, Scope.Tenant, tenant, revoked: row.Status == Status.Disabled, cancel);
+            }
         }
         return Answers.WithVersion(http.Response, row, TenantView.Of(row));
     }

@@ -38,14 +38,13 @@ We accept a short delay, and more moving parts, to keep the control plane off th
 
 ## Implementation
 
-Built today (Phases 2 and 3):
+Built in Phases 2 to 4: a key is revoked in PostgreSQL, and leaves the next snapshot. `Snapshot.Authenticate` in [policy.go](../../gateway/internal/policy/policy.go) then answers 401, the same as for an unknown key.
 
-- `Snapshot.Authenticate` in [policy.go](../../gateway/internal/policy/policy.go) checks the key hash and `expires_at`. Unknown and expired keys get the same 401.
-- There is no revocation marker. The snapshot is read only at startup, so removing a key needs a snapshot edit and a restart.
+Built in Phase 5a:
 
-Designed, not built. Revocation in PostgreSQL is built in Phase 4. The outbox row moved to Phase 5, with Redis, because nothing could read it earlier:
-
-- A relay writes `revoked:{key|project|tenant}:{id}` with a 24 h expiry. The admission script checks it first. See the [data model](../architecture/data-model.md#redis-keys).
+- [Outbox.cs](../../control-plane/src/ControlPlane/Revocation/Outbox.cs) adds a row in the transaction of the change. Disabling a tenant or project writes `revoked`, and enabling it again writes `restored`.
+- [RevocationRelay.cs](../../control-plane/src/ControlPlane/Revocation/RevocationRelay.cs) copies the rows to Redis about every 500 ms, in order. A PostgreSQL lock lets only one control plane send. A marker is `revoked:{key|project|tenant}:{id}` and lives 24 h.
+- [admit.lua](../../gateway/internal/admission/admit.lua) checks the markers first. The client sees the same 401 as for an unknown key.
 
 ## Consequences
 

@@ -44,6 +44,7 @@ func TestAcceptsWhatTheControlPlaneCompiles(t *testing.T) {
 		t.Error(err)
 	}
 	snapshot, err := Parse(raw, Options{
+		EnforceLimits:     true,
 		AllowInsecureFake: true,
 		AllowedHosts:      []string{"api.openai.com", "api.anthropic.com", "127.0.0.1:9090"},
 	})

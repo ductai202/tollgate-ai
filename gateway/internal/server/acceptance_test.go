@@ -108,9 +108,9 @@ func TestAcceptance04ClientDisconnectCancelsProvider(t *testing.T) {
 		h.server.upstream.CloseIdleConnections()
 		return runtime.NumGoroutine() <= before+2
 	})
-	if got := strings.Count(h.logs.String(), `"outcome":"client_cancelled"`); got != clients {
-		t.Errorf("%d requests logged as client_cancelled, want %d", got, clients)
-	}
+	eventually(t, "a log line for each client", func() bool {
+		return strings.Count(h.logs.String(), `"outcome":"client_cancelled"`) == clients
+	})
 }
 
 func TestAcceptance05StalledClientIsBoundedAndDisconnected(t *testing.T) {

@@ -277,6 +277,10 @@ components:
                 - request_timeout
                 - request_too_large
                 - policy_expired
+                - admission_unavailable
+                - concurrency_limited
+                - rate_limited
+                - token_rate_limited
                 - provider_error
                 - provider_outcome_unknown
                 - stream_interrupted

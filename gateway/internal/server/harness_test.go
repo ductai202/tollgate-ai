@@ -68,6 +68,7 @@ type options struct {
 	snapshot func(string) string
 	provider http.Handler // replaces the fake provider
 	speaks   string       // the provider name in the snapshot, served over TLS
+	gate     Gate
 }
 
 func start(t *testing.T, opts options) *harness {
@@ -104,7 +105,7 @@ func start(t *testing.T, opts options) *harness {
 	if opts.snapshot != nil {
 		document = opts.snapshot(document)
 	}
-	snapshot, err := policy.Parse([]byte(document), policy.Options{AllowedHosts: []string{host}, AllowInsecureFake: true})
+	snapshot, err := policy.Parse([]byte(document), policy.Options{AllowedHosts: []string{host}, AllowInsecureFake: true, EnforceLimits: opts.gate != nil})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +117,7 @@ func start(t *testing.T, opts options) *harness {
 		opts.config(&config)
 	}
 	traces := sdktrace.NewTracerProvider(sdktrace.WithSyncer(h.spans))
-	h.server = New(config, h.policies, credentials, slog.New(slog.NewJSONHandler(h.logs, nil)), traces)
+	h.server = New(config, h.policies, credentials, opts.gate, slog.New(slog.NewJSONHandler(h.logs, nil)), traces)
 	if opts.speaks != "" {
 		h.server.upstream.Transport.(*http.Transport).TLSClientConfig = upstream.Client().Transport.(*http.Transport).TLSClientConfig
 	}

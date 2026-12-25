@@ -19,7 +19,8 @@ public static class SnapshotReader
         var input = new SnapshotInput(counter.Version, counter.ChangedAt, await PolicyVersions.CurrentRoutingAsync(db, cancel),
             await db.Tenants.AsNoTracking().ToListAsync(cancel),
             await db.Projects.IgnoreQueryFilters().AsNoTracking().ToListAsync(cancel),
-            await db.ApiKeys.IgnoreQueryFilters().AsNoTracking().Where(k => k.RevokedAt == null).ToListAsync(cancel));
+            await db.ApiKeys.IgnoreQueryFilters().AsNoTracking().Where(k => k.RevokedAt == null).ToListAsync(cancel),
+            await db.Limits.IgnoreQueryFilters().AsNoTracking().ToListAsync(cancel));
         await transaction.CommitAsync(cancel);
         return input;
     }

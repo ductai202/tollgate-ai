@@ -19,6 +19,8 @@ Every ADR has Advantages, Trade-offs, and Implementation sections. Accepted ADRs
 | [0009](0009-administrator-access.md) | OIDC sign-in, with roles kept in the control plane | Accepted |
 | [0010](0010-policy-versions.md) | One routing document, explicit publishing, and one version sequence | Accepted |
 | [0011](0011-policy-distribution.md) | How a gateway takes over policy, and what it does with a broken part | Accepted |
+| [0012](0012-token-estimation.md) | Estimate tokens from bytes, and correct afterwards | Proposed |
+| [0013](0013-redis-server.md) | Redis 8, with only the commands that Valkey has too | Accepted |
 
 ## Backlog
 
@@ -26,8 +28,6 @@ Each is written at the start of the phase that needs it.
 
 | Topic | Current leaning | Phase |
 | --- | --- | --- |
-| Token estimation | Size-based with a measured margin, no tokenizer per provider | 5 |
-| Redis or Valkey | Redis 8 after a license check | 5 |
 | Latency ranking and flapping | Coarse bands over a moving average | 6 |
 | Circuit-breaker state sharing | Per replica | 6 |
 | Trace sampling | Keep errors and slow requests, sample the rest | 7 |

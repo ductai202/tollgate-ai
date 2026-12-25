@@ -1,0 +1,23 @@
+sequenceDiagram
+  autonumber
+  participant C as Client
+  participant G as Gateway
+  participant R as Redis
+  participant P as Provider
+  C->>G: Request
+  G->>G: Check key, model, and size. Estimate the tokens
+  G->>R: admit.lua: markers, leases, and buckets of tenant, project, and key
+  alt One limit is reached, or the key is revoked
+    R-->>G: The reason. Nothing was changed
+    G-->>C: 429 with retry-after, or 401
+  else Redis does not answer within 1 s
+    G-->>C: 503 admission_unavailable
+    G->>R: close.lua in the background, in case it was admitted
+  else Everything fits
+    R-->>G: Reserved: lease, one request, estimated tokens
+    G->>P: Call
+    P-->>G: Answer, with the real tokens
+    G-->>C: Answer
+    G->>R: close.lua: return the lease, replace the estimate by the real tokens
+    Note over G,R: Unknown real tokens: the estimate stays.<br/>Provider surely did nothing: tokens go back.
+  end

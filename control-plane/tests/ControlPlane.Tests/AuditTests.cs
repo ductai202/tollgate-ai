@@ -54,9 +54,9 @@ public sealed class AuditTests(PostgresServer server)
         async Task<string> Everything()
         {
             var rows = new List<string>();
-            foreach (var table in new[] { "tenants", "memberships", "projects", "api_keys", "audit_events" })
+            foreach (var table in new[] { "tenants", "memberships", "projects", "api_keys", "limits", "outbox", "audit_events" })
             {
-                rows.AddRange(await Sql.ReadAsync(adminConnection, $"SELECT row_to_json(t)::text FROM {table} t ORDER BY id"));
+                rows.AddRange(await Sql.ReadAsync(adminConnection, $"SELECT row_to_json(t)::text FROM {table} t ORDER BY t::text"));
             }
             return string.Join('\n', rows);
         }
@@ -73,12 +73,15 @@ public sealed class AuditTests(PostgresServer server)
             ("POST", world.TenantPath + "/projects", new { name = "New" }),
             ("PATCH", world.ProjectPath, new { name = "New" }),
             ("POST", world.ProjectPath + "/keys", new { name = "new" }),
+            ("PUT", world.TenantPath + "/limits", new { rpm = 1 }),
+            ("PUT", world.ProjectPath + "/limits", new { rpm = 1 }),
+            ("PUT", world.KeyPath + "/limits", new { rpm = 1 }),
             ("POST", world.KeyPath + "/rotate", new { }),
             ("POST", world.KeyPath + "/revoke", null),
         };
         foreach (var (method, path, body) in writes)
         {
-            var reply = await platform.SendAsync(method, path, body, method == "PATCH" ? "\"1\"" : null);
+            var reply = await platform.SendAsync(method, path, body, method switch { "PATCH" => "\"1\"", "PUT" => "\"0\"", _ => null });
             Assert.Equal(HttpStatusCode.InternalServerError, reply.Status);
             Assert.DoesNotContain("audit_events", reply.Text, StringComparison.Ordinal);
         }
