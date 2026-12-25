@@ -1259,6 +1259,150 @@
         ]
       }
     },
+    "/admin/v1/tenants/{tenant}/projects/{project}/keys/{key}": {
+      "patch": {
+        "tags": [
+          "KeyEndpoints"
+        ],
+        "summary": "Change the aliases that a key may use",
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "The ETag of the version you read.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateKey"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "The new version.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KeyView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpValidationProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Precondition Failed",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "Precondition Required",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or not valid."
+          },
+          "503": {
+            "description": "The database is not available. A change may or may not have been saved."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/admin/v1/tenants/{tenant}/projects/{project}/keys/{key}/rotate": {
       "post": {
         "tags": [
@@ -1443,6 +1587,637 @@
         ]
       }
     },
+    "/admin/v1/routing/draft": {
+      "get": {
+        "tags": [
+          "RoutingEndpoints"
+        ],
+        "summary": "Get the draft of the routing",
+        "responses": {
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoutingDocument"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or not valid."
+          },
+          "503": {
+            "description": "The database is not available. A change may or may not have been saved."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "RoutingEndpoints"
+        ],
+        "summary": "Replace the draft. Gateways do not see it until it is published",
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "The ETag of the version you read.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoutingDocument"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "The new version.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoutingDocument"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpValidationProblemDetails"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Precondition Failed",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "Precondition Required",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or not valid."
+          },
+          "503": {
+            "description": "The database is not available. A change may or may not have been saved."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/admin/v1/routing/draft/changes": {
+      "get": {
+        "tags": [
+          "RoutingEndpoints"
+        ],
+        "summary": "Show what publishing the draft would change",
+        "responses": {
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoutingChanges"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or not valid."
+          },
+          "503": {
+            "description": "The database is not available. A change may or may not have been saved."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/admin/v1/routing/draft/publish": {
+      "post": {
+        "tags": [
+          "RoutingEndpoints"
+        ],
+        "summary": "Publish the draft",
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "The ETag of the version you read.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Publish"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyVersionSummary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpValidationProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Precondition Failed",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "Precondition Required",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or not valid."
+          },
+          "503": {
+            "description": "The database is not available. A change may or may not have been saved."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/admin/v1/routing/versions": {
+      "get": {
+        "tags": [
+          "RoutingEndpoints"
+        ],
+        "summary": "List published versions, newest first",
+        "parameters": [
+          {
+            "name": "Limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "Cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageOfPolicyVersionSummary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpValidationProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or not valid."
+          },
+          "503": {
+            "description": "The database is not available. A change may or may not have been saved."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/admin/v1/routing/versions/{version}": {
+      "get": {
+        "tags": [
+          "RoutingEndpoints"
+        ],
+        "summary": "Get a published version",
+        "parameters": [
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyVersionView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or not valid."
+          },
+          "503": {
+            "description": "The database is not available. A change may or may not have been saved."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/admin/v1/routing/versions/{version}/changes": {
+      "get": {
+        "tags": [
+          "RoutingEndpoints"
+        ],
+        "summary": "Show what a rollback to this version would change",
+        "parameters": [
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoutingChanges"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or not valid."
+          },
+          "503": {
+            "description": "The database is not available. A change may or may not have been saved."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/admin/v1/routing/versions/{version}/rollback": {
+      "post": {
+        "tags": [
+          "RoutingEndpoints"
+        ],
+        "summary": "Publish the routing of an old version again. Keys and tenants stay as they are",
+        "parameters": [
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Publish"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyVersionSummary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpValidationProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or not valid."
+          },
+          "503": {
+            "description": "The database is not available. A change may or may not have been saved."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/admin/v1/audit-events": {
+      "get": {
+        "tags": [
+          "ControlPlane"
+        ],
+        "summary": "List audit events that belong to no tenant, newest first",
+        "parameters": [
+          {
+            "name": "Limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "Cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageOfAuditEventView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpValidationProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or not valid."
+          },
+          "503": {
+            "description": "The database is not available. A change may or may not have been saved."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/admin/v1/tenants/{tenant}/audit-events": {
       "get": {
         "tags": [
@@ -1552,6 +2327,23 @@
         },
         "additionalProperties": false
       },
+      "AliasTarget": {
+        "required": [
+          "id",
+          "priority"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "priority": {
+            "type": "integer",
+            "format": "int32"
+          }
+        },
+        "additionalProperties": false
+      },
       "AuditEventView": {
         "required": [
           "id",
@@ -1611,6 +2403,15 @@
               "string"
             ],
             "format": "date-time"
+          },
+          "aliases": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            }
           }
         },
         "additionalProperties": false
@@ -1649,6 +2450,67 @@
             "items": {
               "type": "string"
             }
+          },
+          "allowed_aliases": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "Deployment": {
+        "required": [
+          "id",
+          "provider",
+          "region",
+          "base_url",
+          "upstream_model",
+          "credential_ref",
+          "retention",
+          "context_tokens",
+          "capabilities",
+          "price"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "region": {
+            "type": "string"
+          },
+          "base_url": {
+            "type": "string"
+          },
+          "upstream_model": {
+            "type": "string"
+          },
+          "credential_ref": {
+            "type": "string"
+          },
+          "retention": {
+            "type": "string"
+          },
+          "context_tokens": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "price": {
+            "$ref": "#/components/schemas/Price"
           }
         },
         "additionalProperties": false
@@ -1704,6 +2566,7 @@
           "id",
           "project_id",
           "name",
+          "aliases",
           "token",
           "created_at",
           "expires_at",
@@ -1719,6 +2582,12 @@
           },
           "name": {
             "type": "string"
+          },
+          "aliases": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "token": {
             "type": "string"
@@ -1746,11 +2615,13 @@
           "id",
           "project_id",
           "name",
+          "aliases",
           "created_at",
           "expires_at",
           "revoked_at",
           "rotated_at",
-          "rotated_from"
+          "rotated_from",
+          "etag"
         ],
         "type": "object",
         "properties": {
@@ -1762,6 +2633,12 @@
           },
           "name": {
             "type": "string"
+          },
+          "aliases": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "created_at": {
             "type": "string",
@@ -1790,6 +2667,9 @@
               "null",
               "string"
             ]
+          },
+          "etag": {
+            "type": "string"
           }
         },
         "additionalProperties": false
@@ -1823,6 +2703,38 @@
           },
           "etag": {
             "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ModelAlias": {
+        "required": [
+          "name",
+          "strategy",
+          "default_max_output_tokens",
+          "retry_uncertain",
+          "deployments"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "strategy": {
+            "type": "string"
+          },
+          "default_max_output_tokens": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "retry_uncertain": {
+            "type": "boolean"
+          },
+          "deployments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AliasTarget"
+            }
           }
         },
         "additionalProperties": false
@@ -1893,6 +2805,28 @@
         },
         "additionalProperties": false
       },
+      "PageOfPolicyVersionSummary": {
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PolicyVersionSummary"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
       "PageOfProjectView": {
         "required": [
           "items",
@@ -1933,6 +2867,103 @@
               "null",
               "string"
             ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "PolicyVersionSummary": {
+        "required": [
+          "version",
+          "published_at",
+          "publisher_issuer",
+          "publisher_subject",
+          "rolled_back_from"
+        ],
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "published_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "publisher_issuer": {
+            "type": "string"
+          },
+          "publisher_subject": {
+            "type": "string"
+          },
+          "rolled_back_from": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int64"
+          }
+        },
+        "additionalProperties": false
+      },
+      "PolicyVersionView": {
+        "required": [
+          "version",
+          "published_at",
+          "publisher_issuer",
+          "publisher_subject",
+          "rolled_back_from",
+          "routing"
+        ],
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "published_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "publisher_issuer": {
+            "type": "string"
+          },
+          "publisher_subject": {
+            "type": "string"
+          },
+          "rolled_back_from": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int64"
+          },
+          "routing": {
+            "$ref": "#/components/schemas/RoutingDocument"
+          }
+        },
+        "additionalProperties": false
+      },
+      "Price": {
+        "required": [
+          "input_micro_usd_per_mtok",
+          "output_micro_usd_per_mtok"
+        ],
+        "type": "object",
+        "properties": {
+          "input_micro_usd_per_mtok": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "output_micro_usd_per_mtok": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "version": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int64"
           }
         },
         "additionalProperties": false
@@ -1999,6 +3030,22 @@
         },
         "additionalProperties": false
       },
+      "Publish": {
+        "required": [
+          "current_version"
+        ],
+        "type": "object",
+        "properties": {
+          "current_version": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int64"
+          }
+        },
+        "additionalProperties": false
+      },
       "RotateKey": {
         "type": "object",
         "properties": {
@@ -2015,6 +3062,89 @@
               "string"
             ],
             "format": "date-time"
+          }
+        },
+        "additionalProperties": false
+      },
+      "RoutingChange": {
+        "required": [
+          "kind",
+          "id",
+          "from",
+          "to"
+        ],
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "from": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/JsonElement"
+              }
+            ]
+          },
+          "to": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/JsonElement"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "RoutingChanges": {
+        "required": [
+          "current_version",
+          "changes"
+        ],
+        "type": "object",
+        "properties": {
+          "current_version": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int64"
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RoutingChange"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "RoutingDocument": {
+        "required": [
+          "deployments",
+          "aliases"
+        ],
+        "type": "object",
+        "properties": {
+          "deployments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Deployment"
+            }
+          },
+          "aliases": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModelAlias"
+            }
           }
         },
         "additionalProperties": false
@@ -2038,6 +3168,7 @@
           "status",
           "allowed_regions",
           "allowed_retention",
+          "allowed_aliases",
           "created_at"
         ],
         "type": "object",
@@ -2063,9 +3194,30 @@
               "type": "string"
             }
           },
+          "allowed_aliases": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "created_at": {
             "type": "string",
             "format": "date-time"
+          }
+        },
+        "additionalProperties": false
+      },
+      "UpdateKey": {
+        "required": [
+          "aliases"
+        ],
+        "type": "object",
+        "properties": {
+          "aliases": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "additionalProperties": false
@@ -2140,6 +3292,15 @@
             "items": {
               "type": "string"
             }
+          },
+          "allowed_aliases": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            }
           }
         },
         "additionalProperties": false
@@ -2166,6 +3327,12 @@
     },
     {
       "name": "KeyEndpoints"
+    },
+    {
+      "name": "RoutingEndpoints"
+    },
+    {
+      "name": "ControlPlane"
     },
     {
       "name": "AuditEndpoints"

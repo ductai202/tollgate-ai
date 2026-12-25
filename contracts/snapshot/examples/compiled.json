@@ -1,0 +1,154 @@
+{
+  "schema_version": 1,
+  "version": 12,
+  "issued_at": "2026-12-25T00:00:00\u002B00:00",
+  "keys": [
+    {
+      "id": "key_example_1",
+      "secret_sha256": "a8ae6e6ee929abea3afcfc5258c8ccd6f85273e0d4626d26c7279f3250f77c8e",
+      "tenant_id": "t_acme",
+      "project_id": "p_app",
+      "expires_at": "2027-12-25T00:00:00\u002B00:00",
+      "aliases": [
+        "chat-default",
+        "chat-large"
+      ]
+    }
+  ],
+  "limits": [],
+  "tenants": [
+    {
+      "id": "t_acme",
+      "allowed_regions": [
+        "eu"
+      ],
+      "allowed_retention": [
+        "zero"
+      ]
+    }
+  ],
+  "aliases": [
+    {
+      "name": "chat-default",
+      "strategy": "static",
+      "default_max_output_tokens": 1024,
+      "retry_uncertain": false,
+      "deployments": [
+        {
+          "id": "d_openai",
+          "priority": 1
+        }
+      ]
+    },
+    {
+      "name": "chat-large",
+      "strategy": "static",
+      "default_max_output_tokens": 1024,
+      "retry_uncertain": false,
+      "deployments": [
+        {
+          "id": "d_anthropic",
+          "priority": 1
+        }
+      ]
+    },
+    {
+      "name": "not-for-this-tenant",
+      "strategy": "static",
+      "default_max_output_tokens": 1024,
+      "retry_uncertain": false,
+      "deployments": [
+        {
+          "id": "d_fake",
+          "priority": 1
+        }
+      ]
+    }
+  ],
+  "deployments": [
+    {
+      "id": "d_openai",
+      "provider": "openai",
+      "region": "eu",
+      "base_url": "https://api.openai.com",
+      "upstream_model": "model-1",
+      "credential_ref": "openai-eu",
+      "retention": "zero",
+      "context_tokens": 128000,
+      "capabilities": [
+        "tools",
+        "tool_choice_forced",
+        "parallel_tool_calls",
+        "strict_tools",
+        "temperature",
+        "top_p",
+        "seed",
+        "frequency_penalty",
+        "presence_penalty",
+        "json_object",
+        "json_schema",
+        "reasoning_effort",
+        "mid_conversation_system"
+      ],
+      "price": {
+        "input_micro_usd_per_mtok": 1000000,
+        "output_micro_usd_per_mtok": 4000000,
+        "version": 7
+      }
+    },
+    {
+      "id": "d_anthropic",
+      "provider": "anthropic",
+      "region": "eu",
+      "base_url": "https://api.anthropic.com",
+      "upstream_model": "model-1",
+      "credential_ref": "anthropic-eu",
+      "retention": "zero",
+      "context_tokens": 128000,
+      "capabilities": [
+        "tools",
+        "tool_choice_forced",
+        "parallel_tool_calls",
+        "strict_tools",
+        "json_schema",
+        "reasoning_effort",
+        "mid_conversation_system"
+      ],
+      "price": {
+        "input_micro_usd_per_mtok": 1000000,
+        "output_micro_usd_per_mtok": 4000000,
+        "version": 7
+      }
+    },
+    {
+      "id": "d_fake",
+      "provider": "fake",
+      "region": "eu",
+      "base_url": "http://127.0.0.1:9090",
+      "upstream_model": "model-1",
+      "credential_ref": "none",
+      "retention": "zero",
+      "context_tokens": 128000,
+      "capabilities": [
+        "tools",
+        "tool_choice_forced",
+        "parallel_tool_calls",
+        "strict_tools",
+        "temperature",
+        "top_p",
+        "seed",
+        "frequency_penalty",
+        "presence_penalty",
+        "json_object",
+        "json_schema",
+        "reasoning_effort",
+        "mid_conversation_system"
+      ],
+      "price": {
+        "input_micro_usd_per_mtok": 1000000,
+        "output_micro_usd_per_mtok": 4000000,
+        "version": 7
+      }
+    }
+  ]
+}

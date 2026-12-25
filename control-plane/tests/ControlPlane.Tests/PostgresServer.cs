@@ -35,23 +35,26 @@ public sealed class PostgresServer : IAsyncLifetime
     /// <summary>A second database, for a test that breaks permissions.</summary>
     public async Task<(string App, string Admin)> NewDatabaseAsync(string name)
     {
-        await Sql.RunAsync(container.GetConnectionString(), $"CREATE DATABASE {name} OWNER tollgate_owner");
+        await CreateDatabaseAsync(name);
         return await MigrateAsync(name);
+    }
+
+    /// <summary>An empty database, for a test that migrates it step by step. Returns the owner's connection.</summary>
+    public async Task<string> CreateDatabaseAsync(string name)
+    {
+        await Sql.RunAsync(container.GetConnectionString(), $"CREATE DATABASE {name} OWNER tollgate_owner");
+        return As("tollgate_owner", name);
     }
 
     private async Task<(string App, string Admin)> MigrateAsync(string database)
     {
-        string As(string user, string password) => new NpgsqlConnectionStringBuilder(container.GetConnectionString())
-        {
-            Database = database,
-            Username = user,
-            Password = password,
-        }.ConnectionString;
-
-        await Migrator.RunAsync(As("tollgate_owner", Password), CancellationToken.None);
+        await Migrator.RunAsync(As("tollgate_owner", database), CancellationToken.None);
         var admin = new NpgsqlConnectionStringBuilder(container.GetConnectionString()) { Database = database };
-        return (As("tollgate_app", Password), admin.ConnectionString);
+        return (As("tollgate_app", database), admin.ConnectionString);
     }
+
+    private string As(string user, string database) =>
+        new NpgsqlConnectionStringBuilder(container.GetConnectionString()) { Database = database, Username = user, Password = Password }.ConnectionString;
 
     public async ValueTask DisposeAsync()
     {

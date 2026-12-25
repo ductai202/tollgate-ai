@@ -28,6 +28,11 @@ namespace Tollgate.ControlPlane.Data.Migrations
                         .HasColumnType("text")
                         .HasColumnName("id");
 
+                    b.PrimitiveCollection<string[]>("Aliases")
+                        .IsRequired()
+                        .HasColumnType("text[]")
+                        .HasColumnName("aliases");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
@@ -57,6 +62,11 @@ namespace Tollgate.ControlPlane.Data.Migrations
                     b.Property<string>("RotatedFrom")
                         .HasColumnType("text")
                         .HasColumnName("rotated_from");
+
+                    b.Property<long>("RowVersion")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint")
+                        .HasColumnName("row_version");
 
                     b.Property<string>("SecretSha256")
                         .IsRequired()
@@ -121,7 +131,6 @@ namespace Tollgate.ControlPlane.Data.Migrations
                         .HasColumnName("target");
 
                     b.Property<string>("TenantId")
-                        .IsRequired()
                         .HasColumnType("text")
                         .HasColumnName("tenant_id");
 
@@ -182,6 +191,64 @@ namespace Tollgate.ControlPlane.Data.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Tollgate.ControlPlane.Data.PolicyCounter", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("ChangedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("changed_at");
+
+                    b.Property<long>("Version")
+                        .HasColumnType("bigint")
+                        .HasColumnName("version");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("policy_counter", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_policy_counter_one_row", "id = 1");
+                        });
+                });
+
+            modelBuilder.Entity("Tollgate.ControlPlane.Data.PolicyVersion", b =>
+                {
+                    b.Property<long>("Version")
+                        .HasColumnType("bigint")
+                        .HasColumnName("version");
+
+                    b.Property<string>("Content")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("content");
+
+                    b.Property<DateTimeOffset>("PublishedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("published_at");
+
+                    b.Property<string>("PublisherIssuer")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("publisher_issuer");
+
+                    b.Property<string>("PublisherSubject")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("publisher_subject");
+
+                    b.Property<long?>("RolledBackFrom")
+                        .HasColumnType("bigint")
+                        .HasColumnName("rolled_back_from");
+
+                    b.HasKey("Version");
+
+                    b.HasIndex("RolledBackFrom");
+
+                    b.ToTable("policy_versions", (string)null);
+                });
+
             modelBuilder.Entity("Tollgate.ControlPlane.Data.Project", b =>
                 {
                     b.Property<string>("Id")
@@ -223,11 +290,44 @@ namespace Tollgate.ControlPlane.Data.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Tollgate.ControlPlane.Data.RoutingDraft", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("text")
+                        .HasColumnName("id");
+
+                    b.Property<string>("Content")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("content");
+
+                    b.Property<long>("RowVersion")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint")
+                        .HasColumnName("row_version");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("routing_draft", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_routing_draft_one_row", "id = 'draft'");
+                        });
+                });
+
             modelBuilder.Entity("Tollgate.ControlPlane.Data.Tenant", b =>
                 {
                     b.Property<string>("Id")
                         .HasColumnType("text")
                         .HasColumnName("id");
+
+                    b.PrimitiveCollection<string[]>("AllowedAliases")
+                        .IsRequired()
+                        .HasColumnType("text[]")
+                        .HasColumnName("allowed_aliases");
 
                     b.PrimitiveCollection<string[]>("AllowedRegions")
                         .IsRequired()
@@ -290,8 +390,7 @@ namespace Tollgate.ControlPlane.Data.Migrations
                     b.HasOne("Tollgate.ControlPlane.Data.Tenant", null)
                         .WithMany()
                         .HasForeignKey("TenantId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("Tollgate.ControlPlane.Data.Membership", b =>
@@ -301,6 +400,14 @@ namespace Tollgate.ControlPlane.Data.Migrations
                         .HasForeignKey("TenantId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("Tollgate.ControlPlane.Data.PolicyVersion", b =>
+                {
+                    b.HasOne("Tollgate.ControlPlane.Data.PolicyVersion", null)
+                        .WithMany()
+                        .HasForeignKey("RolledBackFrom")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("Tollgate.ControlPlane.Data.Project", b =>

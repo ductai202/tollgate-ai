@@ -1,0 +1,41 @@
+{
+  "anthropic": [
+    "tools",
+    "tool_choice_forced",
+    "parallel_tool_calls",
+    "strict_tools",
+    "json_schema",
+    "reasoning_effort",
+    "mid_conversation_system"
+  ],
+  "fake": [
+    "tools",
+    "tool_choice_forced",
+    "parallel_tool_calls",
+    "strict_tools",
+    "temperature",
+    "top_p",
+    "seed",
+    "frequency_penalty",
+    "presence_penalty",
+    "json_object",
+    "json_schema",
+    "reasoning_effort",
+    "mid_conversation_system"
+  ],
+  "openai": [
+    "tools",
+    "tool_choice_forced",
+    "parallel_tool_calls",
+    "strict_tools",
+    "temperature",
+    "top_p",
+    "seed",
+    "frequency_penalty",
+    "presence_penalty",
+    "json_object",
+    "json_schema",
+    "reasoning_effort",
+    "mid_conversation_system"
+  ]
+}

@@ -47,7 +47,7 @@ public static class PublishedContract
                 Description = "The ETag of the version you read.",
                 Schema = new OpenApiSchema { Type = JsonSchemaType.String },
             });
-            if (responses["200"] is OpenApiResponse changed)
+            if (responses.TryGetValue("200", out var ok) && ok is OpenApiResponse changed)
             {
                 changed.Headers = new Dictionary<string, IOpenApiHeader>
                 {

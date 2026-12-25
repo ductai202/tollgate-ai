@@ -6,16 +6,20 @@ using Tollgate.ControlPlane.Data;
 namespace Tollgate.ControlPlane.Keys;
 
 /// <summary>A key without its secret or hash.</summary>
-public sealed record KeyView(string Id, string ProjectId, string Name, DateTimeOffset CreatedAt, DateTimeOffset ExpiresAt,
-    DateTimeOffset? RevokedAt, DateTimeOffset? RotatedAt, string? RotatedFrom)
+public sealed record KeyView(string Id, string ProjectId, string Name, string[] Aliases, DateTimeOffset CreatedAt, DateTimeOffset ExpiresAt,
+    DateTimeOffset? RevokedAt, DateTimeOffset? RotatedAt, string? RotatedFrom, string Etag)
 {
-    public static KeyView Of(ApiKey k) => new(k.Id, k.ProjectId, k.Name, k.CreatedAt, k.ExpiresAt, k.RevokedAt, k.RotatedAt, k.RotatedFrom);
+    public static KeyView Of(ApiKey k) => new(k.Id, k.ProjectId, k.Name, k.Aliases, k.CreatedAt, k.ExpiresAt, k.RevokedAt,
+        k.RotatedAt, k.RotatedFrom, Answers.Tag(k));
 }
 
 /// <summary>The only answer that holds the token. It cannot be shown again.</summary>
-public sealed record IssuedKey(string Id, string ProjectId, string Name, string Token, DateTimeOffset CreatedAt, DateTimeOffset ExpiresAt, string? RotatedFrom);
+public sealed record IssuedKey(string Id, string ProjectId, string Name, string[] Aliases, string Token, DateTimeOffset CreatedAt, DateTimeOffset ExpiresAt,
+    string? RotatedFrom);
 
-public sealed record CreateKey(string Name, DateTimeOffset? ExpiresAt = null);
+public sealed record CreateKey(string Name, DateTimeOffset? ExpiresAt = null, string[]? Aliases = null);
+
+public sealed record UpdateKey(string[] Aliases);
 
 public sealed record RotateKey(int? OverlapHours = null, DateTimeOffset? ExpiresAt = null);
 
@@ -32,6 +36,9 @@ public static class KeyEndpoints
         admin.MapPost(keys, CreateAsync).RequireRole(TenantRole.TenantAdmin)
             .Produces<IssuedKey>(201).ProducesValidationProblem().Refuses(404, 409)
             .WithSummary("Issue a key. The token is shown once");
+        admin.MapPatch(key, UpdateAsync).RequireRole(TenantRole.TenantAdmin)
+            .Produces<KeyView>().ProducesValidationProblem().Refuses(404, 409, 412, 428)
+            .WithSummary("Change the aliases that a key may use");
         admin.MapPost(key + "/rotate", RotateAsync).RequireRole(TenantRole.TenantAdmin)
             .Produces<IssuedKey>(201).ProducesValidationProblem().Refuses(404, 409)
             .WithSummary("Issue a successor. The old key ends after the overlap");
@@ -64,9 +71,50 @@ public static class KeyEndpoints
         {
             return refusal;
         }
-        var issued = Issue(tenant, project, body.Name, body.ExpiresAt, null, now, db, audit);
+        if (await RefuseAliasesAsync(tenant, body.Aliases ?? [], [], db, cancel) is { } unknown)
+        {
+            return unknown;
+        }
+        var issued = Issue(tenant, project, body.Name, body.Aliases ?? [], body.ExpiresAt, null, now, db, audit);
         await db.SaveChangesAsync(cancel);
         return TypedResults.Created((string?)null, issued);
+    }
+
+    private static async Task<IResult> UpdateAsync(string tenant, string project, string key, UpdateKey body, ControlPlaneDb db,
+        AuditLog audit, HttpContext http, CancellationToken cancel)
+    {
+        var row = await LockAsync(tenant, project, key, db, cancel);
+        if (row is null)
+        {
+            return Answers.NotFound();
+        }
+        if (Answers.CheckVersion(http.Request, row) is { } refusal)
+        {
+            return refusal;
+        }
+        if (row.RevokedAt is not null || row.ExpiresAt <= Clock.Now)
+        {
+            return Answers.Conflict("The key is revoked or expired.");
+        }
+        if (await RefuseAliasesAsync(tenant, body.Aliases, row.Aliases, db, cancel) is { } unknown)
+        {
+            return unknown;
+        }
+        var changes = new Changes().Apply("aliases", body.Aliases, row.Aliases, v => row.Aliases = v);
+        if (changes.Any)
+        {
+            audit.Record(tenant, "api_key.updated", key, changes);
+            await db.SaveChangesAsync(cancel);
+        }
+        return Answers.WithVersion(http.Response, row, KeyView.Of(row));
+    }
+
+    /// <summary>A new alias must be one that the tenant may use. One that the tenant lost may stay, and has no effect.</summary>
+    private static async Task<IResult?> RefuseAliasesAsync(string tenant, string[] wanted, string[] current, ControlPlaneDb db, CancellationToken cancel)
+    {
+        var allowed = await db.Tenants.Where(t => t.Id == tenant).Select(t => t.AllowedAliases).SingleAsync(cancel);
+        return new Input().OneOf("aliases", wanted, a => allowed.Contains(a) || current.Contains(a),
+            "Use different aliases that the tenant may use.").Problem;
     }
 
     private static async Task<IResult> RotateAsync(string tenant, string project, string key, RotateKey body, ControlPlaneDb db,
@@ -105,7 +153,7 @@ public static class KeyEndpoints
         audit.Record(tenant, "api_key.rotated", old.Id, changes);
         await db.SaveChangesAsync(cancel); // first, because it frees the name for the successor
 
-        var issued = Issue(tenant, project, old.Name, body.ExpiresAt, old.Id, now, db, audit);
+        var issued = Issue(tenant, project, old.Name, old.Aliases, body.ExpiresAt, old.Id, now, db, audit);
         await db.SaveChangesAsync(cancel);
         return TypedResults.Created((string?)null, issued);
     }
@@ -150,8 +198,8 @@ public static class KeyEndpoints
         expiresAt is not { } end || (end > now && end <= now + LongestLife),
         $"Use a time in the future, at most {LongestLife.Days} days from now.");
 
-    private static IssuedKey Issue(string tenant, string project, string name, DateTimeOffset? expiresAt, string? rotatedFrom,
-        DateTimeOffset now, ControlPlaneDb db, AuditLog audit)
+    private static IssuedKey Issue(string tenant, string project, string name, string[] aliases, DateTimeOffset? expiresAt,
+        string? rotatedFrom, DateTimeOffset now, ControlPlaneDb db, AuditLog audit)
     {
         var secret = KeySecret.New();
         var row = new ApiKey
@@ -161,13 +209,14 @@ public static class KeyEndpoints
             ProjectId = project,
             Name = name,
             SecretSha256 = KeySecret.Hash(secret),
+            Aliases = aliases,
             CreatedAt = now,
             ExpiresAt = Clock.Stored(expiresAt ?? now + DefaultLife),
             RotatedFrom = rotatedFrom,
         };
         db.ApiKeys.Add(row);
         audit.Record(tenant, "api_key.created", row.Id, new Changes()
-            .Set("name", name).Set("project_id", project).Set("expires_at", row.ExpiresAt).Set("rotated_from", rotatedFrom));
-        return new IssuedKey(row.Id, project, name, KeySecret.Token(row.Id, secret), row.CreatedAt, row.ExpiresAt, rotatedFrom);
+            .Set("name", name).Set("aliases", aliases).Set("project_id", project).Set("expires_at", row.ExpiresAt).Set("rotated_from", rotatedFrom));
+        return new IssuedKey(row.Id, project, name, aliases, KeySecret.Token(row.Id, secret), row.CreatedAt, row.ExpiresAt, rotatedFrom);
     }
 }

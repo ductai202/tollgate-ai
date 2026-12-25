@@ -54,7 +54,7 @@ public sealed class Changes
 /// <summary>Adds an event to the current save, so the change and its record succeed or fail together.</summary>
 public sealed class AuditLog(ControlPlaneDb db, IHttpContextAccessor http)
 {
-    public void Record(string tenantId, string action, string target, Changes changes)
+    public void Record(string? tenantId, string action, string target, Changes changes)
     {
         var caller = Caller.From(http.HttpContext!.User)!;
         db.AuditEvents.Add(new AuditEvent

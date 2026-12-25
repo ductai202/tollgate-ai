@@ -1,0 +1,255 @@
+{
+  "description": "The base is valid. Each case replaces the value at one path, and both the control plane and the gateway must then refuse it.",
+  "base": {
+    "deployments": [
+      {
+        "id": "d_1",
+        "provider": "openai",
+        "region": "eu",
+        "base_url": "https://api.example.com",
+        "upstream_model": "model-1",
+        "credential_ref": "openai-eu",
+        "retention": "30d",
+        "context_tokens": 128000,
+        "capabilities": [
+          "tools"
+        ],
+        "price": {
+          "input_micro_usd_per_mtok": 1000000,
+          "output_micro_usd_per_mtok": 4000000
+        }
+      }
+    ],
+    "aliases": [
+      {
+        "name": "chat",
+        "strategy": "static",
+        "default_max_output_tokens": 1024,
+        "retry_uncertain": false,
+        "deployments": [
+          {
+            "id": "d_1",
+            "priority": 1
+          }
+        ]
+      }
+    ]
+  },
+  "cases": [
+    {
+      "name": "empty deployment id",
+      "path": "deployments/0/id",
+      "value": ""
+    },
+    {
+      "name": "two deployments with one id",
+      "path": "deployments",
+      "value": [
+        {
+          "id": "d_1",
+          "provider": "openai",
+          "region": "eu",
+          "base_url": "https://api.example.com",
+          "upstream_model": "model-1",
+          "credential_ref": "openai-eu",
+          "retention": "30d",
+          "context_tokens": 128000,
+          "capabilities": [
+            "tools"
+          ],
+          "price": {
+            "input_micro_usd_per_mtok": 1000000,
+            "output_micro_usd_per_mtok": 4000000
+          }
+        },
+        {
+          "id": "d_1",
+          "provider": "openai",
+          "region": "eu",
+          "base_url": "https://api.example.com",
+          "upstream_model": "model-1",
+          "credential_ref": "openai-eu",
+          "retention": "30d",
+          "context_tokens": 128000,
+          "capabilities": [
+            "tools"
+          ],
+          "price": {
+            "input_micro_usd_per_mtok": 1000000,
+            "output_micro_usd_per_mtok": 4000000
+          }
+        }
+      ]
+    },
+    {
+      "name": "unknown provider",
+      "path": "deployments/0/provider",
+      "value": "acme"
+    },
+    {
+      "name": "no region",
+      "path": "deployments/0/region",
+      "value": ""
+    },
+    {
+      "name": "plain http",
+      "path": "deployments/0/base_url",
+      "value": "http://api.example.com"
+    },
+    {
+      "name": "path in the address",
+      "path": "deployments/0/base_url",
+      "value": "https://api.example.com/v1"
+    },
+    {
+      "name": "user info in the address",
+      "path": "deployments/0/base_url",
+      "value": "https://user@api.example.com"
+    },
+    {
+      "name": "query in the address",
+      "path": "deployments/0/base_url",
+      "value": "https://api.example.com?x=1"
+    },
+    {
+      "name": "no host",
+      "path": "deployments/0/base_url",
+      "value": "https://"
+    },
+    {
+      "name": "other scheme",
+      "path": "deployments/0/base_url",
+      "value": "file://api.example.com"
+    },
+    {
+      "name": "no upstream model",
+      "path": "deployments/0/upstream_model",
+      "value": ""
+    },
+    {
+      "name": "credential outside its folder",
+      "path": "deployments/0/credential_ref",
+      "value": "../secret"
+    },
+    {
+      "name": "no credential",
+      "path": "deployments/0/credential_ref",
+      "value": ""
+    },
+    {
+      "name": "no retention",
+      "path": "deployments/0/retention",
+      "value": ""
+    },
+    {
+      "name": "unknown capability",
+      "path": "deployments/0/capabilities",
+      "value": [
+        "mind_reading"
+      ]
+    },
+    {
+      "name": "capability the provider cannot have",
+      "path": "deployments/0",
+      "value": {
+        "id": "d_1",
+        "provider": "anthropic",
+        "region": "eu",
+        "base_url": "https://api.example.com",
+        "upstream_model": "model-1",
+        "credential_ref": "openai-eu",
+        "retention": "30d",
+        "context_tokens": 128000,
+        "capabilities": [
+          "seed"
+        ],
+        "price": {
+          "input_micro_usd_per_mtok": 1000000,
+          "output_micro_usd_per_mtok": 4000000
+        }
+      }
+    },
+    {
+      "name": "empty alias name",
+      "path": "aliases/0/name",
+      "value": ""
+    },
+    {
+      "name": "two aliases with one name",
+      "path": "aliases",
+      "value": [
+        {
+          "name": "chat",
+          "strategy": "static",
+          "default_max_output_tokens": 1024,
+          "retry_uncertain": false,
+          "deployments": [
+            {
+              "id": "d_1",
+              "priority": 1
+            }
+          ]
+        },
+        {
+          "name": "chat",
+          "strategy": "static",
+          "default_max_output_tokens": 1024,
+          "retry_uncertain": false,
+          "deployments": [
+            {
+              "id": "d_1",
+              "priority": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "strategy without an implementation",
+      "path": "aliases/0/strategy",
+      "value": "latency"
+    },
+    {
+      "name": "no output limit",
+      "path": "aliases/0/default_max_output_tokens",
+      "value": 0
+    },
+    {
+      "name": "no target",
+      "path": "aliases/0/deployments",
+      "value": []
+    },
+    {
+      "name": "two targets for static",
+      "path": "aliases/0/deployments",
+      "value": [
+        {
+          "id": "d_1",
+          "priority": 1
+        },
+        {
+          "id": "d_1",
+          "priority": 2
+        }
+      ]
+    },
+    {
+      "name": "unknown target",
+      "path": "aliases/0/deployments/0/id",
+      "value": "d_2"
+    }
+  ],
+  "stricter_in_dotnet": [
+    {"name": "null deployment", "path": "deployments/0", "value": null},
+    {"name": "no context window", "path": "deployments/0/context_tokens", "value": 0},
+    {"name": "negative price", "path": "deployments/0/price/input_micro_usd_per_mtok", "value": -1},
+    {"name": "impossible price", "path": "deployments/0/price/output_micro_usd_per_mtok", "value": 10000000001},
+    {"name": "unknown retention", "path": "deployments/0/retention", "value": "forever"},
+    {"name": "one capability twice", "path": "deployments/0/capabilities", "value": ["tools", "tools"]},
+    {"name": "uppercase id", "path": "deployments/0/id", "value": "D_1"},
+    {"name": "uppercase region", "path": "deployments/0/region", "value": "EU"},
+    {"name": "alias name with a space", "path": "aliases/0/name", "value": "chat default"},
+    {"name": "priority zero", "path": "aliases/0/deployments/0/priority", "value": 0},
+    {"name": "null alias", "path": "aliases/0", "value": null}
+  ]
+}

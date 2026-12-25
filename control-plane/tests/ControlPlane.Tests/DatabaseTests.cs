@@ -107,7 +107,7 @@ public sealed class DatabaseTests(PostgresServer server)
     }
 
     [Fact]
-    public async Task The_platform_setting_opens_the_tenant_list_and_nothing_else()
+    public async Task The_platform_setting_opens_only_the_tenant_list()
     {
         await World.CreateAsync(server.Api);
         await AsApp(null, async c =>
@@ -117,7 +117,7 @@ public sealed class DatabaseTests(PostgresServer server)
             Assert.Equal(0, await Execute(c, "UPDATE tenants SET name = name"));
             foreach (var table in TenantTables)
             {
-                Assert.Equal(0, await Count(c, table));
+                Assert.Equal(0, await Count(c, $"{table} WHERE tenant_id IS NOT NULL"));
             }
             return 0;
         });

@@ -11,6 +11,7 @@ using Tollgate.ControlPlane.Data;
 using Tollgate.ControlPlane.Keys;
 using Tollgate.ControlPlane.Members;
 using Tollgate.ControlPlane.Projects;
+using Tollgate.ControlPlane.Routing;
 using Tollgate.ControlPlane.Tenants;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -90,6 +91,7 @@ admin.MapTenants();
 admin.MapMembers();
 admin.MapProjects();
 admin.MapKeys();
+admin.MapRouting();
 admin.MapAudit();
 
 app.Run();
