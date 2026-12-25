@@ -29,8 +29,8 @@ erDiagram
 | --- | --- | --- |
 | `tenants` | `id`, `name`, `status`, `allowed_regions`, `allowed_retention`, `row_version` | `UNIQUE (name)` |
 | `projects` | `id`, `tenant_id`, `name`, `status`, `row_version` | `UNIQUE (tenant_id, name)`, `UNIQUE (tenant_id, id)` |
-| `api_keys` | `id`, `tenant_id`, `project_id`, `secret_sha256`, `scopes`, `expires_at`, `revoked_at`, `rotated_from` | `FK (tenant_id, project_id)` |
-| `memberships` | `tenant_id`, `subject`, `role` | `PK (tenant_id, subject)`. `subject` is the OIDC issuer and subject |
+| `api_keys` | `id`, `tenant_id`, `project_id`, `name`, `secret_sha256`, `expires_at`, `revoked_at`, `rotated_at`, `rotated_from` | `FK (tenant_id, project_id)`. `UNIQUE (project_id, name)` for keys that are not revoked or rotated. `UNIQUE (rotated_from)`. Allowed models are added in Phase 4b |
+| `memberships` | `id`, `tenant_id`, `issuer`, `subject`, `role`, `row_version` | `UNIQUE (tenant_id, issuer, subject)` |
 
 ### Models and policy (Phase 4)
 
@@ -59,9 +59,8 @@ erDiagram
 
 | Table | Key columns | Constraints |
 | --- | --- | --- |
-| `audit_events` | `id`, `tenant_id`, `actor`, `action`, `target`, `changes`, `trace_id`, `occurred_at` | The application role has insert and select only |
-| `outbox` | `id`, `topic`, `payload`, `created_at`, `sent_at` | Used only to publish revocations to Redis |
-| `idempotency_keys` | `subject`, `key`, `request_sha256`, `response`, `expires_at` | `PK (subject, key)` |
+| `audit_events` | `id`, `tenant_id`, `actor_issuer`, `actor_subject`, `action`, `target`, `changes`, `trace_id`, `occurred_at` | The application role has insert and select only |
+| `outbox` | `id`, `topic`, `payload`, `created_at`, `sent_at` | Used only to publish revocations to Redis. Moved to Phase 5, see the [Phase 4 design](control-plane.md#changes-to-the-approved-design) |
 
 ### Later (Phase 8)
 
@@ -72,7 +71,7 @@ erDiagram
 - **Money** is a `bigint` in micro-USD. Each attempt's cost is rounded up once, so rounding adds less than one micro-USD per attempt. Floating point is not used.
 - **Tenant isolation** has three layers: authorization in the application, tenant ID in composite foreign keys, and PostgreSQL row-level security as a safety net. The application role does not own the tables and cannot bypass row-level security.
 - **Concurrent edits** are detected with `row_version`, exposed as `ETag`. A stale update returns `412`.
-- **Transactions.** A configuration change and its audit event commit together. A revocation, its audit event, and its outbox row commit together. A usage event updates the reservation and inserts the ledger entry together, and is acknowledged in Redis only after the commit.
+- **Transactions.** A configuration change and its audit event commit together. From Phase 5, a revocation, its audit event, and its outbox row commit together. A usage event updates the reservation and inserts the ledger entry together, and is acknowledged in Redis only after the commit.
 - **Duplicates** from the usage stream hit the unique constraint and change nothing.
 - **Migrations** are backward-compatible for one release (expand, then contract) and run as a separate job, never at application startup.
 - **Retention defaults:** ledger 13 months, audit 12 months, operational rows 30 days. Prompts and responses are not stored.

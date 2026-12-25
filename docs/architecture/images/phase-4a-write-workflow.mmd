@@ -1,0 +1,27 @@
+sequenceDiagram
+  autonumber
+  participant A as Administrator
+  participant E as Endpoint
+  participant D as PostgreSQL
+  A->>E: POST /admin/v1/tenants/{tenant}/projects/{project}/keys
+  E->>E: Validate the token: issuer, audience, signature, expiry
+  alt invalid token
+    E-->>A: 401
+  end
+  E->>D: BEGIN, set tenant for this transaction only
+  E->>E: Is the caller a platform administrator in the configuration?
+  E->>D: If not, read the caller's role in this tenant
+  alt no role, or the tenant does not exist
+    E-->>A: 404, the same answer for both
+  else role too low
+    E-->>A: 403
+  end
+  E->>E: Create a random 256-bit secret, hash it
+  E->>D: INSERT key, with the hash only
+  E->>D: INSERT audit event, without the secret or hash
+  E->>D: COMMIT
+  alt connection lost during commit
+    E-->>A: 5xx, the key may exist. Check the list and revoke it
+  else committed
+    E-->>A: 201 with the secret, shown once
+  end

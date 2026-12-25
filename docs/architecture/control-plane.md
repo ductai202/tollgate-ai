@@ -1,0 +1,123 @@
+# Phase 4 Design: Control Plane
+
+- Status: Approved on 2026-12-25
+- Date: 2026-12-25
+- Decided by the project owner on 2026-12-25: three parts, locally signed tokens, no outbox yet, allowed models per tenant, tenant administrators may appoint others, keys must expire, disabling is a pause
+
+Related: [Architecture](README.md) · [Data model](data-model.md) · [Invariants](invariants-and-failures.md) · [Threat model](../security/threat-model.md)
+
+## Why
+
+Today policy is a JSON file that someone edits by hand, followed by a gateway restart. Phase 4 gives administrators an API for it, with permissions, history, and rollback. A running gateway picks up changes by itself.
+
+## Three parts
+
+Each part is its own pull request, with a stop for review.
+
+![Phase 4 parts: identity, policy, and distribution](images/phase-4-parts.png)
+
+| Part | Delivers | Finished when |
+| --- | --- | --- |
+| **4a. Identity** | Tenants, projects, keys, roles, audit | Cross-tenant tests cover every endpoint and the database (INV-01). Every change has an audit event |
+| **4b. Policy** | Deployments, aliases, compiler, versions, rollback | Go accepts what .NET compiles, using shared fixtures. Rollback works |
+| **4c. Distribution** | Gateway polling and freshness | An invalid snapshot is refused (FS-18). Outage tests match the freshness table (INV-09) |
+
+A key issued in 4a cannot call a model until 4c is done.
+
+**Not in Phase 4:** limits and budgets (Phase 5, because the gateway still refuses a snapshot that has them), the outbox and Redis revocation (Phase 5), the console and its login (Phase 8).
+
+## Part 4a in detail
+
+### Endpoints
+
+All are under `/admin/v1`.
+
+| Endpoint | Platform admin | Tenant admin | Tenant viewer |
+| --- | --- | --- | --- |
+| `GET`, `POST /tenants` | Yes | No | No |
+| `GET /tenants/{t}` | Yes | Yes | Yes |
+| `PATCH /tenants/{t}`: name, status, allowed regions and retention | Yes | No | No |
+| `GET /tenants/{t}/members` | Yes | Yes | No |
+| `POST /tenants/{t}/members`, `PATCH`, `DELETE …/members/{m}` | Yes | Yes | No |
+| `GET /tenants/{t}/projects`, `…/projects/{p}` | Yes | Yes | Yes |
+| `POST /tenants/{t}/projects`, `PATCH …/{p}` | Yes | Yes | No |
+| `GET /tenants/{t}/projects/{p}/keys` | Yes | Yes | Yes |
+| `POST …/keys`, `POST …/keys/{k}/rotate`, `POST …/keys/{k}/revoke` | Yes | Yes | No |
+| `GET /tenants/{t}/audit-events` | Yes | Yes | No |
+
+Nothing is deleted except memberships. Tenants and projects are disabled, and keys are revoked, so history keeps its references.
+
+A member is identified by issuer and subject in the request body, not in the URL, because an issuer contains slashes and URLs end up in access logs.
+
+Errors use the standard ProblemDetails format. Lists are paged with a cursor. No answer contains a key's hash.
+
+### One write
+
+![The steps of issuing a key, from token check to commit](images/phase-4a-write-workflow.png)
+
+### Rules
+
+1. **Tenant isolation (INV-01).** The tenant comes from the URL. The role comes from the configuration for a platform administrator, and from `memberships` for everyone else. Another tenant's ID gives the same 404 as an ID that does not exist. Endpoints are closed by default.
+2. **Two layers.** The application filters by tenant, and PostgreSQL row-level security filters again. One helper opens the transaction and calls `set_config(…, true)` for every request, reads included. The setting ends with the transaction. If it is missing or empty, no rows match.
+3. **Row-level security is not authorization.** It trusts the tenant that the application sets. The role check still has to happen, so both layers have their own tests.
+4. **Listing tenants** needs rows from all of them. A second setting, made only after the platform administrator check, opens `SELECT` on `tenants` and nothing else.
+5. **Secrets.** A key is `tgw_<key id>_<secret>`. The secret is 32 random bytes as 64 lowercase hexadecimal characters. The stored hash is SHA-256 **of that text**, not of the 32 bytes, because that is what the gateway hashes. Go and .NET test against one shared example.
+6. **IDs** match `^[a-z0-9_]{1,64}$`, as the snapshot contract requires.
+7. **Expiry.** Every key expires: after 90 days by default, and 1 year at most.
+8. **Rotation.** A new key is created, and the old one expires after an overlap: 24 hours by default, 7 days at most, and never later than its own expiry. A revoked, expired, or already rotated key cannot be rotated.
+9. **Disabling is a pause.** Keys of a disabled tenant or project work again when it is enabled. Revoked and expired keys never do. New keys cannot be issued while it is disabled, and issuing one waits for a change of the status that is under way.
+10. **Audit (T-12).** The change and its audit event commit together. The server sets the actor and the time, and only listed fields are recorded. The application's database role can insert and read audit events, but not change, delete, or truncate them.
+11. **Lost updates.** `PATCH` needs `If-Match`. The value comes from the `ETag` header, or from `etag` in the list of members. A missing header gives 428, and an old version gives 412.
+12. **Members.** Only the two tenant roles can be granted. A tenant administrator can appoint another one. Removing a member does not revoke the keys they issued. It does stop a request of theirs that has not finished.
+
+### Failure modes
+
+| Failure | Required behavior | Test |
+| --- | --- | --- |
+| Administrator of tenant A uses IDs of tenant B | 404, nothing changes | Every endpoint, generated from the route table. A new endpoint without a case fails the test. Also tenant A's URL with a project or key of B |
+| Application code forgets the tenant filter | No rows from other tenants | Direct SQL as the application's role. Another test checks that every tenant table has row-level security on |
+| Tests run as a superuser, which bypasses row-level security | Impossible | The API under test connects as the application's role, and a test asserts that role's rights |
+| A pooled connection still holds the last tenant | Impossible: the setting ends with the transaction | Two tenants on a pool of one connection |
+| Token with a wrong issuer, audience, signature, or expiry, or with `alg: none` | 401 | Table test |
+| Audit insert fails | The change is rolled back | Remove the insert permission, then try each write |
+| Two edits at the same time | One wins, the other gets 412 | Concurrent requests |
+| Two rotations of one key at the same time | One new key, the other call gets 409 | Concurrent requests |
+| .NET and Go hash a key differently | Impossible | Shared example of a key and its hash |
+| Development signing keys in production | The control plane refuses to start | Start with each unsafe configuration |
+| The last administrator of a tenant removes themself | Allowed. A platform admin can add another | Test |
+| Response lost after a key is created | A repeat gives 409, because the key's name is taken. The administrator revokes it and creates another | Test |
+| PostgreSQL is down | 503 for the Admin API. The gateway is not affected | Stop the container |
+| Secret or token in logs, traces, or audit | Never | Canary strings, then a scan |
+
+### Technology
+
+| Choice | Why | Alternative not chosen |
+| --- | --- | --- |
+| ASP.NET Core minimal APIs, .NET 10 LTS | Little code per endpoint. Supported until November 2028 | Controllers: more structure than about 15 endpoints need. .NET 11: shorter support |
+| One project with a folder per feature, and one test project | Easy to follow and review | Clean Architecture with four projects: more files, and no second user of the layers |
+| EF Core 10 with PostgreSQL 18 | Migrations, change tracking, concurrency checks | Dapper: clearer SQL, but these must be written by hand |
+| Row-level security as the second layer | Also protects against a mistake in a query | Query filters only: one forgotten filter leaks data. One database per tenant: heavy for 1,000 tenants |
+| JwtBearer with one trusted OIDC issuer | No passwords to store | Local accounts |
+| xUnit and Testcontainers with a real PostgreSQL | Row-level security cannot be tested in memory | EF in-memory provider |
+
+**Development login.** `dotnet user-jwts` creates local tokens, and tests sign their own. So Phase 4 does not prove that a real identity provider works.
+
+**Migrations** run as a separate command with an owner role. The application uses a role that owns nothing and cannot bypass row-level security.
+
+## Changes to the approved design
+
+Reading the design again showed these problems. They need approval too.
+
+1. **No `Idempotency-Key`.** The data model stores the response of a repeated request, which would put a plaintext key in PostgreSQL. *Instead:* names are unique, for tenants, for projects in a tenant, and for keys in a project that are not revoked or rotated. An expired key keeps its name until it is revoked. A rotated key gives its name to its successor. A repeat gives 409 and creates nothing twice. The table `idempotency_keys` is dropped.
+2. **A rollback must not bring back revoked keys or old data rules.** The architecture says that rollback publishes the old content, which includes both. *Instead, in 4b:* only routing is rolled back. Tenants and keys always come from their current state.
+3. **The first administrator.** Nothing says who that is. *Instead:* platform administrators are listed in the control plane's configuration, by issuer and subject. The cost is that a change needs a restart and has no audit event.
+4. **The outbox moves to Phase 5.** Nothing could read it before Redis exists. Until then a revocation takes effect through snapshots.
+5. **Allowed models per tenant.** Platform administrators choose which aliases a tenant may use, and tenant administrators choose from those for each key. This adds a table in 4b. Keys get their models then, not in 4a.
+6. **Shared aliases only.** The data model lets two tenants have an alias with the same name, but the gateway refuses duplicate names. Aliases per tenant wait until someone needs them.
+
+## Known limits after Phase 4
+
+- If the identity provider is down when the control plane starts, valid tokens get 401, not 503.
+- A revoked key works for a few more seconds, and up to 15 minutes if a gateway cannot reach the control plane.
+- The control plane does not know a gateway's own list of allowed provider hosts, so a gateway may still refuse a published version. 4c must make that visible.
+- A new provider credential must be on the gateway before a snapshot refers to it. 4c defines what happens if it is not.

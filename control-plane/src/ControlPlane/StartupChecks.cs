@@ -1,0 +1,35 @@
+namespace Tollgate.ControlPlane;
+
+/// <summary>Refuses to start with a configuration that would accept tokens it should not.</summary>
+public static class StartupChecks
+{
+    public static void Verify(IConfiguration configuration, bool development)
+    {
+        var bearer = configuration.GetSection("Authentication:Schemes:Bearer");
+        Require(!string.IsNullOrEmpty(configuration.GetConnectionString("ControlPlane")),
+            "ConnectionStrings:ControlPlane is missing.");
+        Require(bearer.GetSection("ValidAudiences").GetChildren().Any(a => !string.IsNullOrEmpty(a.Value)),
+            "Authentication:Schemes:Bearer:ValidAudiences is missing.");
+        Require(configuration.GetSection("PlatformAdministrators").GetChildren()
+            .All(a => !string.IsNullOrEmpty(a["Issuer"]) && !string.IsNullOrEmpty(a["Subject"])),
+            "Each entry of PlatformAdministrators needs an Issuer and a Subject.");
+        if (development)
+        {
+            return;
+        }
+        Require(!bearer.GetSection("SigningKeys").Exists(), "Local signing keys are allowed only in Development.");
+        Require(Uri.TryCreate(bearer["Authority"], UriKind.Absolute, out var authority) && authority.Scheme == Uri.UriSchemeHttps,
+            "Authentication:Schemes:Bearer:Authority must be an https address.");
+        Require(!bearer.GetSection("MetadataAddress").Exists() && !bearer.GetSection("ValidIssuer").Exists() && !bearer.GetSection("ValidIssuers").Exists(),
+            "Outside Development, the issuer comes from the Authority only.");
+        Require(bearer.GetValue("RequireHttpsMetadata", true), "RequireHttpsMetadata can be turned off only in Development.");
+    }
+
+    private static void Require(bool condition, string message)
+    {
+        if (!condition)
+        {
+            throw new InvalidOperationException(message);
+        }
+    }
+}

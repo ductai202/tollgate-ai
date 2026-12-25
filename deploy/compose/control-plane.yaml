@@ -1,0 +1,21 @@
+# PostgreSQL for the control plane during development. The control plane itself runs
+# with "dotnet run", see control-plane/README.md.
+name: tollgate-control-plane
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_PASSWORD: ${TOLLGATE_OWNER_PASSWORD:?copy .env.example to .env and set it}
+      TOLLGATE_OWNER_PASSWORD: ${TOLLGATE_OWNER_PASSWORD:?copy .env.example to .env and set it}
+      TOLLGATE_APP_PASSWORD: ${TOLLGATE_APP_PASSWORD:?copy .env.example to .env and set it}
+    volumes:
+      - ../postgres/10-roles.sh:/docker-entrypoint-initdb.d/10-roles.sh:ro
+      - data:/var/lib/postgresql
+    ports:
+      - 127.0.0.1:5433:5432
+    healthcheck:
+      test: [CMD, pg_isready, -h, localhost, -U, tollgate_app, -d, tollgate]
+      interval: 2s
+      retries: 30
+volumes:
+  data:

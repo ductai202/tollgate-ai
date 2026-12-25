@@ -1,0 +1,31 @@
+name: control-plane
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: control-plane
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-dotnet@v6.1.0
+        with: { global-json-file: control-plane/global.json }
+      # Restore fails on a package with a known vulnerability, because warnings are errors.
+      - run: dotnet restore --locked-mode
+      - run: dotnet format --no-restore --verify-no-changes --exclude src/ControlPlane/Data/Migrations
+      - run: dotnet build --no-restore
+      - run: dotnet test --no-build
