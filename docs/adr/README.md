@@ -2,7 +2,7 @@
 
 One file per decision, named `NNNN-short-title.md`. Copy [`template.md`](template.md) to start.
 
-Accepted ADRs are not rewritten. A later ADR supersedes them.
+Every ADR has Advantages, Trade-offs, and Implementation sections. Accepted ADRs are not rewritten: missing detail may be added, but a change of decision needs a later ADR that supersedes it.
 
 ## Records
 
@@ -14,6 +14,7 @@ Accepted ADRs are not rewritten. A later ADR supersedes them.
 | [0004](0004-failover-commit-points.md) | Allow failover only before content commit | Accepted |
 | [0005](0005-strict-compatibility.md) | Reject what cannot be honored | Accepted |
 | [0006](0006-gateway-foundations.md) | Standard library gateway, and a separate fake provider | Proposed |
+| [0007](0007-provider-adapters.md) | Provider adapters over plain HTTP | Proposed |
 
 ## Backlog
 
@@ -21,7 +22,6 @@ Each is written at the start of the phase that needs it.
 
 | Topic | Current leaning | Phase |
 | --- | --- | --- |
-| Provider SDKs or direct HTTP | Direct HTTP, for control over streaming and retries | 3 |
 | Token estimation | Size-based with a measured margin, no tokenizer per provider | 5 |
 | Administrator authentication | Validate OIDC tokens from the start, no local passwords | 4 |
 | Row-level security with EF Core | Use as a second layer. Confirm the cost with pooled connections | 4 |

@@ -1,6 +1,6 @@
 # Gateway (data plane)
 
-Go service on the LLM request path. Phase 2 supports one route per alias, to the scripted fake provider.
+Go service on the LLM request path. It supports one route per alias, to OpenAI, Anthropic, or the scripted fake provider.
 
 ## Run
 
@@ -43,6 +43,7 @@ All options are listed in [`internal/fakeprovider/provider.go`](internal/fakepro
 | `TOLLGATE_SNAPSHOT_FILE` | Required | Policy snapshot. An invalid one stops startup |
 | `TOLLGATE_PROVIDER_HOSTS` | None | Hosts the gateway may call, separated by commas |
 | `TOLLGATE_ALLOW_INSECURE_FAKE` | `false` | Allows HTTP to the fake provider |
+| `TOLLGATE_CREDENTIALS_DIR` | None | Directory with one file per `credential_ref`. Required for a real provider. Read at startup, so a change needs a restart |
 | `TOLLGATE_LISTEN` | `:8080` | Public API |
 | `TOLLGATE_OPS_LISTEN` | `:8081` | `/livez` and `/readyz`. Keep it internal |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | None | Turns on trace export over OTLP/HTTP |
@@ -60,6 +61,34 @@ The race detector needs a C compiler. Without one, use the Go image from the rep
 docker run --rm -v "$PWD:/src:ro" -w /src/gateway golang:1.27.5 go test -race ./...
 ```
 
+`tests/sdk` drives the gateway with the official OpenAI Python and TypeScript SDKs. Start the fake provider and the gateway as in [Run](#run), then:
+
+```sh
+pip install -r ../tests/sdk/requirements.txt && python ../tests/sdk/check.py
+npm ci --prefix ../tests/sdk && node ../tests/sdk/check.mjs
+```
+
+## Live test
+
+`TestLive` sends a few small requests to a real provider: one completion, one stream, and one tool loop. It is skipped unless all four variables are set.
+
+| Variable | Meaning |
+| --- | --- |
+| `TOLLGATE_LIVE_PROVIDER` | `openai` or `anthropic`, the API format to speak |
+| `TOLLGATE_LIVE_URL` | HTTPS URL of the provider |
+| `TOLLGATE_LIVE_MODEL` | The provider's model ID |
+| `TOLLGATE_LIVE_KEY_FILE` | File that holds only the API key |
+
+It costs money or quota, so set a spending cap at the provider first. Put the key only in a file, outside the repository.
+
+```sh
+TOLLGATE_LIVE_PROVIDER=openai \
+TOLLGATE_LIVE_URL=https://api.openai.com \
+TOLLGATE_LIVE_MODEL='<model id>' \
+TOLLGATE_LIVE_KEY_FILE=/path/to/key-file \
+go test ./internal/server -run '^TestLive$' -v -count=1
+```
+
 ## Layout
 
 New to Go? [Reading the gateway code as a C# developer](../docs/guides/go-for-csharp-developers.md) explains the techniques and patterns used here.
@@ -69,5 +98,6 @@ New to Go? [Reading the gateway code as a C# developer](../docs/guides/go-for-cs
 | `internal/server` | Request lifecycle, streaming, cancellation, shutdown |
 | `internal/api` | Public request, response, and error formats |
 | `internal/policy` | Snapshot validation, authentication, alias resolution |
+| `internal/provider` | Translation to and from each provider's format |
 | `internal/sse` | Bounded event-stream reader |
 | `internal/fakeprovider` | Scripted provider |

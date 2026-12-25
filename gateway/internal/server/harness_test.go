@@ -66,6 +66,7 @@ type options struct {
 	config   func(*Config)
 	snapshot func(string) string
 	provider http.Handler // replaces the fake provider
+	speaks   string       // the provider name in the snapshot, served over TLS
 }
 
 func start(t *testing.T, opts options) *harness {
@@ -81,7 +82,11 @@ func start(t *testing.T, opts options) *harness {
 	}
 	upstream := httptest.NewUnstartedServer(handler)
 	upstream.Config.ErrorLog = slog.NewLogLogger(slog.DiscardHandler, slog.LevelError)
-	upstream.Start()
+	if opts.speaks != "" {
+		upstream.StartTLS()
+	} else {
+		upstream.Start()
+	}
 	t.Cleanup(upstream.Close)
 
 	raw, err := os.ReadFile("../../../contracts/snapshot/examples/development.json")
@@ -90,6 +95,11 @@ func start(t *testing.T, opts options) *harness {
 	}
 	host := upstream.Listener.Addr().String()
 	document := strings.Replace(string(raw), "127.0.0.1:9090", host, 1)
+	credentials := map[string]string{}
+	if opts.speaks != "" {
+		document = speaking(t, document, opts.speaks)
+		credentials["provider-key"] = providerKey
+	}
 	if opts.snapshot != nil {
 		document = opts.snapshot(document)
 	}
@@ -104,7 +114,10 @@ func start(t *testing.T, opts options) *harness {
 		opts.config(&config)
 	}
 	traces := sdktrace.NewTracerProvider(sdktrace.WithSyncer(h.spans))
-	h.server = New(config, snapshot, slog.New(slog.NewJSONHandler(h.logs, nil)), traces)
+	h.server = New(config, snapshot, credentials, slog.New(slog.NewJSONHandler(h.logs, nil)), traces)
+	if opts.speaks != "" {
+		h.server.upstream.Transport.(*http.Transport).TLSClientConfig = upstream.Client().Transport.(*http.Transport).TLSClientConfig
+	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -121,6 +134,26 @@ func start(t *testing.T, opts options) *harness {
 		}
 	})
 	return h
+}
+
+const providerKey = "canary-provider-credential"
+
+// speaking turns the example snapshot into one for a real provider's API.
+func speaking(t *testing.T, document, name string) string {
+	t.Helper()
+	capabilities := `"tools", "tool_choice_forced", "parallel_tool_calls", "json_schema", "mid_conversation_system"`
+	for _, change := range [][2]string{
+		{`"provider": "fake"`, `"provider": "` + name + `"`},
+		{`"http://`, `"https://`},
+		{`"credential_ref": "none"`, `"credential_ref": "provider-key"`},
+		{`"tools", "tool_choice_forced", "parallel_tool_calls", "temperature", "top_p", "json_object", "json_schema"`, capabilities},
+	} {
+		if !strings.Contains(document, change[0]) {
+			t.Fatalf("example does not contain %q", change[0])
+		}
+		document = strings.Replace(document, change[0], change[1], 1)
+	}
+	return document
 }
 
 func chatBody(stream bool, content, extra string) string {

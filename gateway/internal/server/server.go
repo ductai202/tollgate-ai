@@ -58,25 +58,29 @@ var (
 type Server struct {
 	config   Config
 	snapshot *policy.Snapshot
-	logger   *slog.Logger
-	tracer   trace.Tracer
-	traces   propagation.TextMapPropagator
-	upstream *http.Client
-	public   *http.Server
-	ready    atomic.Bool
-	life     context.Context // cancelled when the drain window ends
-	endLife  context.CancelFunc
+	// credentials holds provider secrets by reference. It is never logged.
+	credentials map[string]string
+	logger      *slog.Logger
+	tracer      trace.Tracer
+	traces      propagation.TextMapPropagator
+	upstream    *http.Client
+	public      *http.Server
+	ready       atomic.Bool
+	life        context.Context // cancelled when the drain window ends
+	endLife     context.CancelFunc
 }
 
-// New returns a server that enforces the given snapshot.
-func New(config Config, snapshot *policy.Snapshot, logger *slog.Logger, tracers trace.TracerProvider) *Server {
+// New returns a server that enforces the given snapshot. credentials maps each
+// deployment's credential_ref to its secret.
+func New(config Config, snapshot *policy.Snapshot, credentials map[string]string, logger *slog.Logger, tracers trace.TracerProvider) *Server {
 	s := &Server{
-		config:   config,
-		snapshot: snapshot,
-		logger:   logger,
-		tracer:   tracers.Tracer("github.com/ductai202/tollgate-ai/gateway"),
-		traces:   propagation.TraceContext{},
-		upstream: newUpstreamClient(config),
+		config:      config,
+		snapshot:    snapshot,
+		credentials: credentials,
+		logger:      logger,
+		tracer:      tracers.Tracer("github.com/ductai202/tollgate-ai/gateway"),
+		traces:      propagation.TraceContext{},
+		upstream:    newUpstreamClient(config),
 	}
 	s.life, s.endLife = context.WithCancel(context.Background())
 	mux := http.NewServeMux()

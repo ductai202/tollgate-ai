@@ -5,7 +5,7 @@
 - Environment: Windows 11 laptop. Go 1.27.5. Docker 24.0.6 with Linux containers
 - Provider: the fake provider only. No real LLM was called
 
-**Run locally only. CI has not run yet**, so by the project's own rule this phase is not accepted until it does.
+The results below are from local runs. CI later passed on the [pull request](https://github.com/ductai202/tollgate-ai/actions/runs/51412577603) and on [`main`](https://github.com/ductai202/tollgate-ai/actions/runs/51412811726).
 
 ## Results
 

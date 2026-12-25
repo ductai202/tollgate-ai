@@ -32,10 +32,6 @@ func errRegion() *api.Error {
 	return &api.Error{Status: http.StatusForbidden, Type: "permission_error", Code: "region_not_allowed", Param: "model", Message: "Data residency rules do not allow this model."}
 }
 
-func errCapability(param string) *api.Error {
-	return &api.Error{Status: http.StatusBadRequest, Type: "invalid_request_error", Code: "no_capable_deployment", Param: param, Message: "The requested model does not support this parameter or value."}
-}
-
 func errProvider(message string, noRetry bool) *api.Error {
 	return &api.Error{Status: http.StatusBadGateway, Type: "provider_error", Code: "provider_error", Message: message, NoRetry: noRetry}
 }
@@ -52,17 +48,24 @@ func errDeadlineExceeded() *api.Error {
 	return &api.Error{Status: http.StatusGatewayTimeout, Type: "provider_error", Code: "deadline_exceeded", NoRetry: true, Message: "The request took too long. The provider may still have processed and billed it."}
 }
 
-// errFromStatus maps a provider's status. The provider's own text is withheld,
-// because it can reveal account details.
-func errFromStatus(status int, retryAfter string) *api.Error {
+// errFromResponse maps a provider's error response. The provider's own text is
+// withheld, because it can reveal account details.
+func errFromResponse(status int, header http.Header, outOfFunds bool) *api.Error {
+	final := header.Get("X-Should-Retry") == "false"
 	switch {
+	case outOfFunds:
+		return &api.Error{
+			Status: http.StatusServiceUnavailable, Type: "provider_error", Code: "no_healthy_deployment", NoRetry: true,
+			Message: "The provider is not accepting requests from this gateway.",
+		}
 	case status == http.StatusTooManyRequests || status == http.StatusServiceUnavailable || status == 529:
 		return &api.Error{
 			Status: http.StatusServiceUnavailable, Type: "provider_error", Code: "no_healthy_deployment",
-			Message: "The provider is overloaded or limiting requests.", RetryAfter: parseRetryAfter(retryAfter),
+			Message: "The provider is overloaded or limiting requests.", RetryAfter: parseRetryAfter(header.Get("Retry-After")),
+			NoRetry: final,
 		}
 	case status >= 500:
-		return errProvider("The provider failed to process the request.", false)
+		return errProvider("The provider failed to process the request.", final)
 	default:
 		return errProvider("The provider refused the request.", true)
 	}

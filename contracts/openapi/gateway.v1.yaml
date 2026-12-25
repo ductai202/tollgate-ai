@@ -31,6 +31,9 @@ paths:
             X-Tollgate-Max-Output-Tokens:
               description: Output limit sent to the provider.
               schema: { type: integer }
+            X-Tollgate-Warning:
+              description: Present when the request was served with a known degradation.
+              schema: { const: reasoning_not_preserved }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ChatCompletion" }
@@ -90,7 +93,7 @@ components:
           description: Seconds to wait, when waiting can help.
           schema: { type: integer }
         X-Should-Retry:
-          description: The value `false` tells SDKs not to repeat a request that may have been billed.
+          description: The value `false` tells SDKs not to repeat a request that may have been billed, or for which waiting will not help.
           schema: { const: "false" }
       content:
         application/json:

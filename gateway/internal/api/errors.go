@@ -39,8 +39,14 @@ func (e *Error) Body(requestID string) []byte {
 	return body
 }
 
-func invalid(param, message string) *Error {
+// Invalid reports a request that is malformed.
+func Invalid(param, message string) *Error {
 	return &Error{Status: http.StatusBadRequest, Type: "invalid_request_error", Code: "invalid_request", Param: param, Message: message}
+}
+
+// Incapable reports a valid parameter that the chosen deployment cannot honor.
+func Incapable(param string) *Error {
+	return &Error{Status: http.StatusBadRequest, Type: "invalid_request_error", Code: "no_capable_deployment", Param: param, Message: "The requested model does not support this parameter or value."}
 }
 
 func unsupported(param, message string) *Error {

@@ -1,0 +1,36 @@
+sequenceDiagram
+  autonumber
+  participant C as Client
+  participant S as server/chat.go
+  participant P as api + policy
+  participant A as provider.Adapter
+  participant U as OpenAI or Anthropic
+  C->>S: POST /v1/chat/completions
+  S->>P: authenticate, parse, route, check capabilities
+  alt bad key, unknown field, or missing capability
+    S-->>C: 4xx, provider not called
+  end
+  S->>A: Encode(request, model, default limit)
+  alt cannot be translated without loss
+    A-->>S: error that names the field
+    S-->>C: 400, provider not called
+  end
+  S->>A: Authorize(header, credential)
+  S->>U: POST over HTTPS, no redirects
+  alt provider refuses the call
+    U-->>S: status and body
+    S->>A: OutOfFunds(status, body)
+    S-->>C: 502 or 503, provider text withheld
+  else streaming answer
+    loop each event
+      U-->>S: event
+      S->>A: Translate(event)
+      A-->>S: chunks, done, error
+      S-->>C: chunk with gateway ID and alias
+    end
+    S-->>C: [DONE] only if done, otherwise an error event
+  else whole answer
+    U-->>S: JSON
+    S->>A: Decode(body)
+    S-->>C: completion, or 502 if unfinished
+  end

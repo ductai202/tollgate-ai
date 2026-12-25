@@ -6,9 +6,13 @@ import (
 	"encoding/json/v2"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ductai202/tollgate-ai/gateway/internal/policy"
 )
 
 func environment(overrides map[string]string) func(string) string {
@@ -47,6 +51,50 @@ func TestRefusesToStartWithUnsafeConfiguration(t *testing.T) {
 				t.Errorf("run = %v, want an error about %q", err, test.want)
 			}
 		})
+	}
+}
+
+func TestLoadCredentials(t *testing.T) {
+	raw, err := os.ReadFile("../../../contracts/snapshot/examples/development.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	document := strings.NewReplacer(`"provider": "fake"`, `"provider": "openai"`, `"http://`, `"https://`, `"credential_ref": "none"`, `"credential_ref": "openai-eu"`).Replace(string(raw))
+	snapshot, err := policy.Parse([]byte(document), policy.Options{AllowedHosts: []string{"127.0.0.1:9090"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := map[string]struct {
+		file, content string
+		ok            bool
+	}{
+		"present":          {"openai-eu", "canary-secret", true},
+		"trailing newline": {"openai-eu", "canary-secret\r\n", true},
+		"missing":          {"other", "canary-secret", false},
+		"empty":            {"openai-eu", " \n", false},
+		"two lines":        {"openai-eu", "canary-secret\ncanary-secret", false},
+		"not printable":    {"openai-eu", "canary-secret\x00", false},
+	}
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, test.file), []byte(test.content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			credentials, err := loadCredentials(dir, snapshot)
+			if (err == nil) != test.ok {
+				t.Fatalf("error = %v, want success %v", err, test.ok)
+			}
+			if test.ok && credentials["openai-eu"] != "canary-secret" {
+				t.Error("the credential was not read exactly")
+			}
+			if err != nil && strings.Contains(err.Error(), "canary") {
+				t.Errorf("the error quotes the secret: %v", err)
+			}
+		})
+	}
+	if _, err := loadCredentials("", snapshot); err == nil || !strings.Contains(err.Error(), "TOLLGATE_CREDENTIALS_DIR") {
+		t.Errorf("without a directory: %v", err)
 	}
 }
 

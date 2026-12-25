@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -27,6 +28,16 @@ var capabilities = []string{
 	"temperature", "top_p", "seed", "frequency_penalty", "presence_penalty",
 	"json_object", "json_schema", "reasoning_effort", "mid_conversation_system",
 }
+
+// impossible lists what a provider's API cannot do with any model.
+var impossible = map[string][]string{
+	"openai":    nil,
+	"anthropic": {"temperature", "top_p", "seed", "frequency_penalty", "presence_penalty", "json_object"},
+	"fake":      nil,
+}
+
+// credentialName keeps a reference from reaching outside the secrets directory.
+var credentialName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 
 // Options are gateway-local settings that a snapshot cannot change.
 type Options struct {
@@ -122,6 +133,9 @@ func (d *Deployment) Supports(capability string) bool {
 	return slices.Contains(d.Capabilities, capability)
 }
 
+// NeedsCredential reports whether calls must carry a provider secret.
+func (d *Deployment) NeedsCredential() bool { return d.Provider != "fake" }
+
 // Route is the outcome of resolving an alias.
 type Route struct {
 	Alias      *Alias
@@ -200,8 +214,12 @@ func index[T any](kind string, items []T, name func(*T) string) (map[string]*T, 
 }
 
 func (d *Deployment) validate(options Options) error {
-	if d.Provider != "fake" {
+	cannot, known := impossible[d.Provider]
+	if !known {
 		return fmt.Errorf("provider %q has no adapter in this version of the gateway", d.Provider)
+	}
+	if d.NeedsCredential() && !credentialName.MatchString(d.CredentialRef) {
+		return errors.New("credential_ref must be a plain name")
 	}
 	if d.UpstreamModel == "" || d.Region == "" || d.Retention == "" {
 		return errors.New("upstream_model, region, and retention are required")
@@ -210,12 +228,15 @@ func (d *Deployment) validate(options Options) error {
 		if !slices.Contains(capabilities, c) {
 			return fmt.Errorf("unknown capability %q", c)
 		}
+		if slices.Contains(cannot, c) {
+			return fmt.Errorf("provider %q does not offer capability %q", d.Provider, c)
+		}
 	}
 	u, err := url.Parse(d.BaseURL)
 	if err != nil || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
 		return errors.New("base_url must be only a scheme and host")
 	}
-	if u.Scheme != "https" && (u.Scheme != "http" || !options.AllowInsecureFake) {
+	if u.Scheme != "https" && (u.Scheme != "http" || d.Provider != "fake" || !options.AllowInsecureFake) {
 		return errors.New("base_url must use https")
 	}
 	if !slices.Contains(options.AllowedHosts, u.Host) {
