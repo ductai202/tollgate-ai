@@ -43,7 +43,7 @@ Built today (Phases 2 and 3):
 - `Snapshot.Authenticate` in [policy.go](../../gateway/internal/policy/policy.go) checks the key hash and `expires_at`. Unknown and expired keys get the same 401.
 - There is no revocation marker. The snapshot is read only at startup, so removing a key needs a snapshot edit and a restart.
 
-Designed, not built. Planned for Phase 4 (revocation and outbox row in PostgreSQL) and Phase 5 (Redis):
+Designed, not built. Revocation in PostgreSQL is built in Phase 4. The outbox row moved to Phase 5, with Redis, because nothing could read it earlier:
 
 - A relay writes `revoked:{key|project|tenant}:{id}` with a 24 h expiry. The admission script checks it first. See the [data model](../architecture/data-model.md#redis-keys).
 

@@ -1,0 +1,20 @@
+flowchart LR
+  admin["Administrator"]
+  subgraph cp["Control plane process"]
+    jwt["1. Token check<br/>issuer, audience,<br/>signature, expiry"]
+    tx["2. TenantTransaction<br/>opens a transaction,<br/>sets the tenant,<br/>checks the role"]
+    ep["3. Endpoint<br/>Tenants, Members,<br/>Projects, Keys, Audit"]
+    db["4. ControlPlaneDb<br/>tenant filter,<br/>no save without audit"]
+  end
+  subgraph pg["PostgreSQL 18"]
+    rls["5. Row-level security<br/>and column grants"]
+    t[("tenants, memberships,<br/>projects, api_keys,<br/>audit_events")]
+  end
+  mig["migrate command"]
+  admin -->|"Bearer token"| jwt --> tx --> ep --> db
+  db -->|"role tollgate_app"| rls --> t
+  mig -->|"role tollgate_owner"| t
+  classDef layer fill:#dbeafe,stroke:#1d4ed8,color:#111
+  classDef plain fill:#f3f4f6,stroke:#6b7280,color:#111
+  class jwt,tx,db,rls layer
+  class admin,ep,t,mig plain

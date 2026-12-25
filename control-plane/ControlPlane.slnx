@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="src/ControlPlane/ControlPlane.csproj" />
+  <Project Path="tests/ControlPlane.Tests/ControlPlane.Tests.csproj" />
+</Solution>

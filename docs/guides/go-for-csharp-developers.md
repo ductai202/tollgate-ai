@@ -453,6 +453,11 @@ There is no assertion library. Tests use plain `if`.
 
 `forEachProvider` in [`conformance_test.go`](../../gateway/internal/server/conformance_test.go) runs one check against the fake, OpenAI, and Anthropic formats, with prepared replies for the last two. In xUnit you might write an abstract test class, with one subclass per provider. Here a `dialect` value holds what differs, so no inheritance is needed.
 
+`TestSharedKeyExample` in [`contract_test.go`](../../gateway/internal/policy/contract_test.go) reads the same file as `KeyTests` in the control plane, to prove that Go and C# hash a key the same way. Two details differ from C#:
+
+- The path is relative (`../../../contracts/…`), because `go test` always runs in the folder of the package. A .NET test runs in `bin`.
+- `map[string]any` is like `Dictionary<string, object>`. In `policy["keys"].([]any)`, the `.([]any)` is a type assertion, like the cast `(List<object>)policy["keys"]`. A wrong type panics, which is fine in a test.
+
 ## 7. Learn by trying
 
 Run these from `gateway/`. Predict the result first.

@@ -1,0 +1,9 @@
+{
+  "profiles": {
+    "ControlPlane": {
+      "commandName": "Project",
+      "applicationUrl": "http://127.0.0.1:8090",
+      "environmentVariables": { "ASPNETCORE_ENVIRONMENT": "Development" }
+    }
+  }
+}

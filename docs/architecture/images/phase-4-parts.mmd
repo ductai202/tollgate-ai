@@ -1,0 +1,25 @@
+flowchart LR
+  admin["Administrator<br/>OIDC token"]
+  subgraph cp["Control plane (.NET)"]
+    a["4a: identity<br/>tenants, projects, keys,<br/>roles, audit"]
+    b["4b: policy<br/>models, aliases, compiler,<br/>versions, rollback"]
+  end
+  pg[("PostgreSQL 18<br/>row-level security")]
+  subgraph gw["Gateway (Go)"]
+    c["4c: distribution<br/>polls, validates, swaps,<br/>tracks freshness"]
+    old["Request path<br/>Phases 2 and 3"]
+  end
+  app["Application"]
+  admin -->|"/admin/v1"| a
+  admin -->|"/admin/v1"| b
+  a --> pg
+  b --> pg
+  c -->|"GET /internal/v1/snapshot"| b
+  c -->|"one immutable snapshot"| old
+  app -->|"API key"| old
+  classDef now fill:#dbeafe,stroke:#1d4ed8,color:#111
+  classDef next fill:#fff,stroke:#6b7280,stroke-dasharray:5 5,color:#111
+  classDef old fill:#f3f4f6,stroke:#6b7280,color:#111
+  class a,pg now
+  class b,c next
+  class old,admin,app old

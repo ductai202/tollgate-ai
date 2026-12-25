@@ -110,7 +110,7 @@ Settlement does not delay the client. If it fails, the reservation stays held an
 
 The control plane compiles all configuration into one immutable document with a monotonically increasing version. The gateway polls `GET /internal/v1/snapshot` every 5 s with jitter, using `ETag`, and swaps the snapshot in memory atomically. A request uses one snapshot from start to finish, and records its version.
 
-A new snapshot is accepted only if it matches the schema, its version is higher than the current one, every reference resolves, and every provider host is on the gateway's own allowlist. If any check fails, the gateway keeps the current snapshot and raises an alert. **Rollback** publishes the old content under a new, higher version, so versions never go backward.
+A new snapshot is accepted only if it matches the schema, its version is higher than the current one, every reference resolves, and every provider host is on the gateway's own allowlist. If any check fails, the gateway keeps the current snapshot and raises an alert. **Rollback** publishes the old routing under a new, higher version, so versions never go backward. Keys and tenant rules keep their current state, so a rollback cannot bring back a revoked key.
 
 Freshness is measured from the last successful poll, including "not modified" answers:
 
