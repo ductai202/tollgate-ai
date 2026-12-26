@@ -1,6 +1,9 @@
 package api
 
-import "encoding/json/jsontext"
+import (
+	"encoding/json/jsontext"
+	"slices"
+)
 
 // Provider responses are decoded leniently, because providers add fields over
 // time. Only the fields below reach the client.
@@ -66,6 +69,15 @@ type ToolCallDelta struct {
 		Name      string `json:"name,omitzero"`
 		Arguments string `json:"arguments"`
 	} `json:"function"`
+}
+
+// HasOutput reports whether the chunk has a part of the answer, or its end. A role
+// alone is none.
+func (c *Chunk) HasOutput() bool {
+	return slices.ContainsFunc(c.Choices, func(choice ChunkChoice) bool {
+		d := choice.Delta
+		return (d.Content != nil && *d.Content != "") || (d.Refusal != nil && *d.Refusal != "") || len(d.ToolCalls) > 0 || choice.FinishReason != nil
+	})
 }
 
 // Usage is the token count reported by the provider. A count that it left out is nil.

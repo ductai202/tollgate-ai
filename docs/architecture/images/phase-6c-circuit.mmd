@@ -1,0 +1,8 @@
+flowchart LR
+  C["<b>Closed</b><br/>All requests pass"]
+  O["<b>Open</b><br/>Routing skips<br/>the deployment"]
+  P["<b>Probing</b><br/>One request<br/>at a time"]
+  C -->|"Half of at least 10 calls<br/>in 30 s failed, or no funds,<br/>or 401"| O
+  O -->|"After 15 s, then 30 s,<br/>60 s, up to 2 min"| P
+  P -->|"1 failure"| O
+  P -->|"3 successes"| C

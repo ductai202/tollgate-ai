@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -18,7 +17,6 @@ import (
 
 	"github.com/ductai202/tollgate-ai/gateway/internal/admission"
 	"github.com/ductai202/tollgate-ai/gateway/internal/api"
-	"github.com/ductai202/tollgate-ai/gateway/internal/policy"
 	"github.com/ductai202/tollgate-ai/gateway/internal/provider"
 	"github.com/ductai202/tollgate-ai/gateway/internal/sse"
 )
@@ -40,27 +38,15 @@ func (s *Server) chat(ex *exchange) {
 		return
 	}
 	ex.stream = request.Stream
-	route, apiErr := ex.resolve(key, request)
+	call, apiErr := ex.choose(key, request, admission.EstimateInput(body))
 	if apiErr != nil {
 		ex.fail(outcomeRejected, apiErr)
 		return
 	}
-	ex.route = route
-	limit := route.Alias.DefaultMaxOutputTokens
-	adapter := provider.For(route.Deployment.Provider)
-	call, apiErr := adapter.Encode(request, route.Deployment.UpstreamModel, limit)
-	if apiErr != nil {
-		ex.fail(outcomeRejected, apiErr)
-		return
-	}
-	if route.Deployment.Blocked != "" {
-		ex.detail = route.Deployment.Blocked
-		ex.fail(outcomeRejected, errSwitchedOff())
-		return
-	}
-	if route.Deployment.NeedsCredential() {
+	limit, adapter := ex.decision.Alias.DefaultMaxOutputTokens, provider.For(ex.deployment.Provider)
+	if ex.deployment.NeedsCredential() {
 		var err error
-		if ex.credential, err = s.credentials(route.Deployment.CredentialRef); err != nil {
+		if ex.credential, err = s.credentials(ex.deployment.CredentialRef); err != nil { // removed since the decision
 			ex.detail = err.Error()
 			ex.fail(outcomeRejected, errSwitchedOff())
 			return
@@ -84,8 +70,8 @@ func (s *Server) chat(ex *exchange) {
 	defer context.AfterFunc(s.life, func() { cancel(errShutdown) })()
 
 	ctx, span := s.tracer.Start(ctx, "provider.call", trace.WithSpanKind(trace.SpanKindClient), trace.WithAttributes(
-		attribute.String("tollgate.deployment", route.Deployment.ID),
-		attribute.String("tollgate.region", route.Deployment.Region),
+		attribute.String("tollgate.deployment", ex.deployment.ID),
+		attribute.String("tollgate.region", ex.deployment.Region),
 	))
 	defer func() {
 		span.SetAttributes(attribute.Int("tollgate.provider_status", ex.providerStatus))
@@ -95,6 +81,12 @@ func (s *Server) chat(ex *exchange) {
 		span.End()
 	}()
 
+	started := time.Now()
+	defer func() {
+		if !ex.measured {
+			ex.learnFailure(time.Since(started))
+		}
+	}()
 	if request.Stream {
 		ex.relayStream(ctx, cancel, adapter, call, request.IncludeUsage())
 	} else {
@@ -114,30 +106,6 @@ func (ex *exchange) readBody() ([]byte, *api.Error) {
 		return nil, errSlowBody()
 	}
 	return body, nil
-}
-
-func (ex *exchange) resolve(key *policy.Key, request *api.ChatRequest) (policy.Route, *api.Error) {
-	route, err := ex.snapshot.Resolve(key, request.Model)
-	switch {
-	case errors.Is(err, policy.ErrRegionNotAllowed):
-		return policy.Route{}, errRegion()
-	case err != nil:
-		return policy.Route{}, errModel()
-	}
-	for _, need := range request.Requirements() {
-		if !route.Deployment.Supports(need.Capability) {
-			return policy.Route{}, api.Incapable(need.Param)
-		}
-	}
-	// The client chooses how much is reserved, and pays all of it if the outcome stays unknown.
-	if most := route.Deployment.ContextTokens; request.MaxOutput(0) > most {
-		param := "max_completion_tokens"
-		if request.MaxTokens != nil {
-			param = "max_tokens"
-		}
-		return policy.Route{}, api.Invalid(param, fmt.Sprintf("The value must be at most %d for this model.", most))
-	}
-	return route, nil
 }
 
 // abort ends the exchange after a failed provider call. sent reports whether the
@@ -195,7 +163,8 @@ func refusal(resp *http.Response, adapter provider.Adapter) *api.Error {
 }
 
 func (ex *exchange) relay(ctx context.Context, adapter provider.Adapter, call *provider.Call) {
-	resp, sent, err := ex.server.send(ctx, ex.route.Deployment, adapter, call, ex.credential)
+	started := time.Now()
+	resp, sent, err := ex.server.send(ctx, ex.deployment, adapter, call, ex.credential)
 	if err != nil {
 		ex.abort(ctx, err, sent, false)
 		return
@@ -218,7 +187,9 @@ func (ex *exchange) relay(ctx context.Context, adapter provider.Adapter, call *p
 		ex.fail(outcomeProviderError, errProvider("The provider sent an incomplete or invalid response.", true))
 		return
 	}
-	completion.ID, completion.Model = "chatcmpl-"+ex.requestID, ex.route.Alias.Name
+	ex.measured = true
+	ex.server.speeds.observe(ex.deployment.ID, false, time.Since(started))
+	completion.ID, completion.Model = "chatcmpl-"+ex.requestID, ex.decision.Alias.Name
 	ex.usage = completion.Usage
 	body, err := json.Marshal(completion)
 	if err != nil {
@@ -254,7 +225,7 @@ func (ex *exchange) receive(ctx context.Context, cancel context.CancelCauseFunc,
 	defer dog.stop()
 
 	dog.start()
-	resp, sent, err := ex.server.send(ctx, ex.route.Deployment, adapter, call, ex.credential)
+	resp, sent, err := ex.server.send(ctx, ex.deployment, adapter, call, ex.credential)
 	dog.stop()
 	if err != nil {
 		*unexecuted = !sent
@@ -289,6 +260,7 @@ func (ex *exchange) relayStream(ctx context.Context, cancel context.CancelCauseF
 	silence := time.NewTimer(interval)
 	defer silence.Stop()
 	stream, started := adapter.NewStream(), false
+	called := time.Now()
 	var latest *api.Usage // some providers count up during the answer, so it is final only at the end
 	finished := false
 	for {
@@ -326,6 +298,10 @@ func (ex *exchange) relayStream(ctx context.Context, cancel context.CancelCauseF
 			return
 		}
 		for _, chunk := range chunks {
+			if !ex.measured && chunk.HasOutput() {
+				ex.measured = true
+				ex.server.speeds.observe(ex.deployment.ID, true, time.Since(called))
+			}
 			if chunk.Usage != nil {
 				latest = chunk.Usage
 			}
@@ -341,7 +317,7 @@ func (ex *exchange) relayStream(ctx context.Context, cancel context.CancelCauseF
 					continue
 				}
 			}
-			chunk.ID, chunk.Model = "chatcmpl-"+ex.requestID, ex.route.Alias.Name
+			chunk.ID, chunk.Model = "chatcmpl-"+ex.requestID, ex.decision.Alias.Name
 			data, err := json.Marshal(chunk)
 			if err != nil {
 				ex.abort(ctx, nil, true, started)

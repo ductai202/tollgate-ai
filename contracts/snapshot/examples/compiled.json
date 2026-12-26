@@ -11,7 +11,8 @@
       "expires_at": "2027-12-25T00:00:00\u002B00:00",
       "aliases": [
         "chat-default",
-        "chat-large"
+        "chat-large",
+        "chat-fallback"
       ]
     }
   ],
@@ -71,6 +72,22 @@
         {
           "id": "d_anthropic",
           "priority": 1
+        }
+      ]
+    },
+    {
+      "name": "chat-fallback",
+      "strategy": "priority",
+      "default_max_output_tokens": 1024,
+      "retry_uncertain": false,
+      "deployments": [
+        {
+          "id": "d_openai",
+          "priority": 1
+        },
+        {
+          "id": "d_anthropic",
+          "priority": 2
         }
       ]
     },

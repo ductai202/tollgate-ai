@@ -1,0 +1,17 @@
+flowchart LR
+  A["Request for alias<br/><b>chat-default</b>"] --> F
+  subgraph F["Hard rules: remove"]
+    direction TB
+    F1["Region and retention<br/>of the tenant"] --> F2["Capabilities<br/>of the request"] --> F3["Context window"]
+  end
+  F --> H["This gateway:<br/>host, credential,<br/>open circuit (6c)"]
+  H --> S{"Strategy"}
+  S -->|priority| S1["Lowest number"]
+  S -->|cost| S2["Lowest estimated cost"]
+  S -->|latency| S3["Fastest band"]
+  S1 --> T["Ties: priority, then ID"]
+  S2 --> T
+  S3 --> T
+  T --> L["Ordered list:<br/>A, then B"]
+  L --> X["First attempt, and<br/>fallbacks (6b)"]
+  L -.-> D["Decision in log and trace"]

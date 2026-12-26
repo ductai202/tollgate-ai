@@ -65,13 +65,17 @@ def edit(path, body):
     admin("PATCH", path, body, etag)
 
 
-def publish(*models):
+def publish(*models, routed=None):
     deployments = [{
         "id": f"d_{name}", "provider": provider, "region": "eu", "base_url": address, "upstream_model": "fake-1", "credential_ref": "none",
         "retention": "zero", "context_tokens": 128000, "capabilities": [], "price": {"input_micro_usd_per_mtok": 1_000_000, "output_micro_usd_per_mtok": 1_000_000},
     } for name, provider, address in models]
     aliases = [{"name": name, "strategy": "static", "default_max_output_tokens": 100, "retry_uncertain": False,
                 "deployments": [{"id": f"d_{name}", "priority": 1}]} for name, _, _ in models]
+    if routed:  # one alias with several deployments, which are copies of the first one
+        name, strategy, copies = routed
+        deployments += [deployments[0] | {"id": f"d_{name}_{i}"} | changes for i, changes in enumerate(copies)]
+        aliases.append(aliases[0] | {"name": name, "strategy": strategy, "deployments": [{"id": f"d_{name}_{i}", "priority": i + 1} for i in range(len(copies))]})
     _, etag = admin("GET", "/routing/draft")
     admin("PUT", "/routing/draft", {"deployments": deployments, "aliases": aliases}, etag)
     changes, etag = admin("GET", "/routing/draft/changes")
@@ -192,6 +196,22 @@ def failures(compose, tenant, project, key, poor):
     print("ok   a budget that was used up is still used up after Redis lost everything")
 
 
+def routing(compose, fake, tenant, project, issued, key):
+    def cost(price):
+        return {"price": {"input_micro_usd_per_mtok": price, "output_micro_usd_per_mtok": price}}
+
+    publish(fake, routed=("routed", "cost", [cost(2_000_000), cost(1_000_000), cost(0) | {"region": "us"}]))
+    edit(tenant, {"allowed_aliases": ["chat", "routed"]})
+    [listed] = admin("GET", project + "/keys")[0]["items"]
+    admin("PATCH", f"{project}/keys/{issued['id']}", {"aliases": ["chat", "routed"]}, listed["etag"])
+    wait("an alias with three deployments answers", lambda: chat(key, "routed")[0] == 200)
+    lines = [json.loads(line[line.index("{"):]) for line in compose("logs", "--no-color", "gateway", capture=True).splitlines() if '"alias":"routed"' in line]
+    chosen = [line for line in lines if line["outcome"] == "completed"]
+    assert chosen and all(line["deployment"] == "d_routed_1" for line in chosen), lines
+    assert chosen[0]["route"][-1] == {"deployment": "d_routed_2", "refused": "region"}, chosen[0]
+    print("ok   the cheapest deployment that the tenant allows was used")
+
+
 def limits(project, issued, key):
     def put(**values):
         put_limits(f"{project}/keys/{issued['id']}", **values)
@@ -242,6 +262,8 @@ def scenario(compose, private):
     third = admin("POST", f"/routing/versions/{first}/rollback", {"current_version": second})[0]["version"]
     wait("a rollback removes the model", lambda: chat(key, "elsewhere")[0] == 403)
     assert third > second and policy()["unusable"] == []
+
+    routing(compose, fake, tenant, project, issued, key)
 
     compose("stop", "control-plane")
     wait("without the control plane, policy becomes stale", lambda: policy().get("freshness") == "stale", 60)

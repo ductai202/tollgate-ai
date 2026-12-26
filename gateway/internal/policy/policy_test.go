@@ -3,7 +3,6 @@ package policy
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -75,11 +74,7 @@ func TestParseRejectsUnsafeSnapshots(t *testing.T) {
 		"unknown capability":     {`"tools",`, `"telepathy",`, "telepathy"},
 		"no output limit":        {`"default_max_output_tokens": 1024`, `"default_max_output_tokens": 0`, "default_max_output_tokens"},
 		"limits without Redis":   {`"limits": []`, `"limits": [{"scope":"project","id":"p_dev","rpm":1}]`, "Redis"},
-		"strategy not built yet": {`"static"`, `"latency"`, "strategy"},
-		"fallback not built yet": {
-			`[{ "id": "d_fake", "priority": 1 }]`,
-			`[{ "id": "d_fake", "priority": 1 }, { "id": "d_fake", "priority": 2 }]`, "exactly one",
-		},
+		"strategy not built yet": {`"static"`, `"random"`, "strategy"},
 		"negative price":         {`"output_micro_usd_per_mtok": 0`, `"output_micro_usd_per_mtok": -1`, "price"},
 		"provider not built yet": {`"provider": "fake"`, `"provider": "acme"`, "provider"},
 		"plain HTTP for openai":  {`"provider": "fake"`, `"provider": "openai"`, "https"},
@@ -257,36 +252,4 @@ func TestAuthenticate(t *testing.T) {
 func hash(s string) string {
 	sum := sha256.Sum256([]byte(s))
 	return hex.EncodeToString(sum[:])
-}
-
-func TestResolve(t *testing.T) {
-	tests := map[string]struct {
-		old, new, model string
-		want            error
-	}{
-		"allowed":              {`"id"`, `"id"`, "chat-default", nil},
-		"unknown alias":        {`"id"`, `"id"`, "gpt-x", ErrModelNotAllowed},
-		"alias not on key":     {`"aliases": ["chat-default"]`, `"aliases": []`, "chat-default", ErrModelNotAllowed},
-		"region not allowed":   {`"allowed_regions": ["local"]`, `"allowed_regions": ["eu"]`, "chat-default", ErrRegionNotAllowed},
-		"retention disallowed": {`"allowed_retention": ["zero"]`, `"allowed_retention": ["30d"]`, "chat-default", ErrRegionNotAllowed},
-	}
-	for name, test := range tests {
-		t.Run(name, func(t *testing.T) {
-			snapshot, err := Parse([]byte(replace(t, example(t), test.old, test.new)), devOptions)
-			if err != nil {
-				t.Fatal(err)
-			}
-			key, ok := snapshot.Authenticate("tgw_k_dev_"+devSecret, time.Now())
-			if !ok {
-				t.Fatal("key was not accepted")
-			}
-			route, err := snapshot.Resolve(key, test.model)
-			if !errors.Is(err, test.want) {
-				t.Fatalf("error = %v, want %v", err, test.want)
-			}
-			if err == nil && route.Deployment.ID != "d_fake" {
-				t.Errorf("Deployment = %q, want d_fake", route.Deployment.ID)
-			}
-		})
-	}
 }

@@ -57,11 +57,14 @@ func TestAcceptsWhatTheControlPlaneCompiles(t *testing.T) {
 	if !ok {
 		t.Fatal("the example key was refused")
 	}
-	if want := []string{"chat-default", "chat-large"}; !slices.Equal(key.Aliases, want) {
+	if want := []string{"chat-default", "chat-large", "chat-fallback"}; !slices.Equal(key.Aliases, want) {
 		t.Errorf("aliases = %v, want %v", key.Aliases, want)
 	}
-	if _, err := snapshot.Resolve(key, "chat-large"); err != nil {
+	if _, err := snapshot.Decide(key, "chat-large", nil, Features{}); err != nil {
 		t.Error(err)
+	}
+	if decision, err := snapshot.Decide(key, "chat-fallback", nil, Features{}); err != nil || len(strings.Fields(ids(decision))) != 2 {
+		t.Errorf("chat-fallback goes to %q, %v", ids(decision), err)
 	}
 	if len(snapshot.Keys) != 1 {
 		t.Errorf("%d keys, but only one may work", len(snapshot.Keys))

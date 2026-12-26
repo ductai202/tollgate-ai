@@ -36,7 +36,9 @@ sequenceDiagram
 | [`server/server.go`](../../gateway/internal/server/server.go) | Routes, server limits, shutdown | Endpoint mapping and Kestrel options |
 | [`server/exchange.go`](../../gateway/internal/server/exchange.go) | State of one request, log line, error response | Middleware with a custom `HttpContext` |
 | [`api/request.go`](../../gateway/internal/api/request.go) | Parses and validates the body | DTOs, `System.Text.Json`, a validator |
-| [`policy/policy.go`](../../gateway/internal/policy/policy.go) | Keys, tenants, model routing | A domain service over immutable data |
+| [`policy/policy.go`](../../gateway/internal/policy/policy.go) | Keys, tenants, and the checks of a snapshot | A domain service over immutable data |
+| [`policy/route.go`](../../gateway/internal/policy/route.go) | Chooses the deployment | A pure static method with LINQ-like filters and sorting |
+| [`server/routing.go`](../../gateway/internal/server/routing.go) | Collects health, measures speed, maps refusals to errors | The caller of that method, plus a small singleton cache |
 | [`policy/store.go`](../../gateway/internal/policy/store.go) | Holds the snapshot in force and its age | A singleton with a `volatile` field |
 | [`distribution/poller.go`](../../gateway/internal/distribution/poller.go) | Fetches new snapshots | A `BackgroundService` |
 | [`admission/admission.go`](../../gateway/internal/admission/admission.go) | Asks Redis whether a request may start | A client for a Lua script, with StackExchange.Redis |
@@ -118,7 +120,7 @@ This looks repetitive, but every exit is visible. In C#, any line may throw, and
 | Go | C# |
 | --- | --- |
 | `fmt.Errorf("policy: decode snapshot: %w", err)` | `new Exception("...", inner)` |
-| `errors.Is(err, policy.ErrRegionNotAllowed)` | `catch` for one known error, looking through inner exceptions |
+| `errors.Is(err, admission.ErrNotAsked)` | `catch` for one known error, looking through inner exceptions |
 | `errors.AsType[*http.MaxBytesError](err)` | `ex is MaxBytesException e`, looking through inner exceptions |
 | `_ = resp.Body.Close()` | Deliberately ignoring a result |
 
@@ -199,6 +201,7 @@ static Dictionary<string, T> Index<T>(string kind, IList<T> items, Func<T, strin
 | Background worker | `distribution.Poller` | Policy is updated beside the requests, never during one |
 | Immutable snapshot | `policy.Snapshot` | Safe to read from many requests without locks |
 | Parse once, then trust | `policy.Parse`, `api.ParseRequest` | Bad data stops at the edge |
+| Pure decision | `Snapshot.Decide` | Easy to test with random inputs, and repeatable from a log |
 | Decorator | `watchedReader` | Adds a timeout to any stream |
 | Producer and consumer | `receive` and `relayStream` | Reads and writes at the same time, without a queue |
 | Functional options | OpenTelemetry's `sdktrace.With...`, `json.RejectUnknownMembers(true)` | Optional settings without overloads |
@@ -252,6 +255,38 @@ type Store struct {
 `atomic.Pointer[T]` is a reference that one goroutine can replace while others read it, like `Volatile.Read` and `Volatile.Write` on a field in C#. The snapshot and the time it was confirmed are in one small struct, `confirmed`, so a reader never sees a new snapshot with an old time. With two separate fields, it could.
 
 `handle` calls `s.policies.Current()` once and keeps the result in the `exchange`. A request that started with version 7 ends with version 7, even if version 8 arrives in between. It is the same idea as `IOptionsSnapshot<T>`, which stays the same during one request.
+
+### Pure decision
+
+`Decide` in `policy/route.go` chooses the deployment for a request. It reads no clock, no network, and no shared state. Everything that changes, such as speed, is collected before the call and passed in as `View`:
+
+```go
+func (s *Snapshot) Decide(key *Key, model string, view View, need Features) (Decision, error)
+```
+
+In C# it would be a static method without injected services. That is why one test can check 20,000 random cases in about a second.
+
+Three techniques in it:
+
+- **A closure for a repeated step.** `remaining` is a local function that applies one rule and says whether anything is left. It captures `candidates`, like a local function in C# that captures a variable.
+- **Sorting by several keys.** `cmp.Or` returns its first value that is not zero, so this line means `OrderBy(first).ThenBy(priority).ThenBy(id)`:
+
+  ```go
+  return cmp.Or(first, cmp.Compare(a.priority, b.priority), cmp.Compare(a.Deployment.ID, b.Deployment.ID))
+  ```
+
+  Then `slices.SortStableFunc` moves the excluded ones to the end and keeps the order of the others. LINQ's `OrderBy` is always stable, `slices.SortFunc` is not.
+- **An error with data.** `Refusal` is a struct with an `Error()` method, so it is an error. The caller gets it back with its fields:
+
+  ```go
+  refusal, _ := errors.AsType[*policy.Refusal](err)
+  ```
+
+  ```csharp
+  var refusal = err as RefusalException; // null if it is something else
+  ```
+
+  Unlike an exception, the function returns the error **and** the decision. The log needs both.
 
 ### Background worker
 

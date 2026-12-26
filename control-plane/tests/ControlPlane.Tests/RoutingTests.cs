@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
+using Tollgate.ControlPlane.Access;
 using Tollgate.ControlPlane.Data;
 using Tollgate.ControlPlane.Routing;
 using Tollgate.ControlPlane.Snapshots;
@@ -458,6 +459,30 @@ public sealed class RoutingTests(RoutingDatabase database) : IClassFixture<Routi
         Assert.NotNull(RoutingRules.Check(RoutingDocument.From(file["base"]!.ToJsonString())).Problem);
     }
 
+    /// <summary>An alias over some of the deployments d_1 to d_11, with priorities 1, 2, and so on.</summary>
+    private static Input CheckTargets(string strategy, int targets)
+    {
+        var file = Shared("invalid-routing.json")["base"]!.ToJsonString();
+        var routing = RoutingDocument.From(file);
+        var deployments = Enumerable.Range(1, 11).Select(n => routing.Deployments[0] with { Id = $"d_{n}" }).ToList();
+        var alias = routing.Aliases[0] with { Strategy = strategy, Deployments = [.. Enumerable.Range(1, targets).Select(n => new AliasTarget($"d_{n}", n))] };
+        return RoutingRules.Check(new RoutingDocument(deployments, [alias]));
+    }
+
+    [Theory]
+    [InlineData("priority")]
+    [InlineData("cost")]
+    [InlineData("latency")]
+    public void A_strategy_that_chooses_takes_1_to_10_deployments(string strategy)
+    {
+        foreach (var targets in new[] { 1, 2, 10 })
+        {
+            Assert.Null(CheckTargets(strategy, targets).Problem);
+        }
+        Assert.NotNull(CheckTargets(strategy, 0).Problem);
+        Assert.NotNull(CheckTargets(strategy, 11).Problem);
+    }
+
     [Fact]
     public void Go_and_dotnet_agree_on_capabilities()
     {
@@ -480,7 +505,7 @@ public sealed class RoutingTests(RoutingDatabase database) : IClassFixture<Routi
             AllowedRegions = ["eu"],
             AllowedRetention = ["zero"],
             CreatedAt = time,
-            AllowedAliases = ["chat-default", "chat-large", "left-the-routing"],
+            AllowedAliases = ["chat-default", "chat-large", "chat-fallback", "left-the-routing"],
         };
         Project Project(string name, string tenant, Status status = Status.Active) => new() { Id = name, TenantId = tenant, Name = name, Status = status, CreatedAt = time };
         ApiKey Key(string name, string tenant, string project, DateTimeOffset? revoked = null, int days = 365) => new()
@@ -493,7 +518,7 @@ public sealed class RoutingTests(RoutingDatabase database) : IClassFixture<Routi
             CreatedAt = time,
             ExpiresAt = time.AddDays(days),
             RevokedAt = revoked,
-            Aliases = ["chat-default", "chat-large", "left-the-routing", "not-for-this-tenant"],
+            Aliases = ["chat-default", "chat-large", "chat-fallback", "left-the-routing", "not-for-this-tenant"],
         };
         Limit Limit(Scope scope, string of, string tenant, long? rpm = null, long? burst = null, long? tpm = null, long? concurrency = null, long? budget = null) => new()
         {
@@ -512,7 +537,9 @@ public sealed class RoutingTests(RoutingDatabase database) : IClassFixture<Routi
         var routing = new RoutingDocument(
             [Model("d_openai", "openai", "https://api.openai.com", "openai-eu"), Model("d_anthropic", "anthropic", "https://api.anthropic.com", "anthropic-eu"),
                 Model("d_fake", "fake", "http://127.0.0.1:9090", "none")],
-            [Alias("chat-default", "d_openai"), Alias("chat-large", "d_anthropic"), Alias("not-for-this-tenant", "d_fake")]);
+            [Alias("chat-default", "d_openai"), Alias("chat-large", "d_anthropic"),
+                new("chat-fallback", "priority", 1024, false, [new AliasTarget("d_openai", 1), new AliasTarget("d_anthropic", 2)]),
+                Alias("not-for-this-tenant", "d_fake")]);
         Assert.Null(RoutingRules.Check(routing with { Deployments = [.. routing.Deployments.Select(RoutingDiff.WithoutPriceVersion)] }).Problem);
 
         var snapshot = SnapshotCompiler.Compile(new SnapshotInput(12, time, routing,

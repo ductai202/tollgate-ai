@@ -21,6 +21,8 @@ Every ADR has Advantages, Trade-offs, and Implementation sections. Accepted ADRs
 | [0011](0011-policy-distribution.md) | How a gateway takes over policy, and what it does with a broken part | Accepted |
 | [0012](0012-token-estimation.md) | Estimate tokens from bytes, and correct afterwards | Proposed |
 | [0013](0013-redis-server.md) | Redis 8, with only the commands that Valkey has too | Accepted |
+| [0014](0014-routing-rules.md) | Route by fixed rules, with hard rules first | Accepted |
+| [0015](0015-circuits-and-retry-budget.md) | One circuit and one retry budget per deployment, in each gateway | Accepted |
 
 ## Backlog
 
@@ -28,8 +30,6 @@ Each is written at the start of the phase that needs it.
 
 | Topic | Current leaning | Phase |
 | --- | --- | --- |
-| Latency ranking and flapping | Coarse bands over a moving average | 6 |
-| Circuit-breaker state sharing | Per replica | 6 |
 | Trace sampling | Keep errors and slow requests, sample the rest | 7 |
 | .NET reference gateway for comparison | Minimal, for benchmarks only | 7 |
 | Secret delivery in Kubernetes | Mounted secrets, external store optional | 9 |
