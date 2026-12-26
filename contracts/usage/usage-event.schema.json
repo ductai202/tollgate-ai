@@ -10,9 +10,10 @@
     "v": { "const": "1" },
     "attempt": { "type": "string", "contentMediaType": "application/json", "contentSchema": { "$ref": "#/$defs/attempt" } },
     "result": { "type": "string", "contentMediaType": "application/json", "contentSchema": { "$ref": "#/$defs/result" } },
-    "cost_micro_usd": { "type": "string", "pattern": "^[0-9]{1,16}$", "description": "The whole cost of the attempt, rounded up once." },
+    "cost_micro_usd": { "type": "string", "pattern": "^-?[0-9]{1,16}$", "description": "The whole cost of the attempt, rounded up once. With `adjusts`, the difference to the estimate that was charged before." },
     "month": { "type": "string", "pattern": "^[0-9]{4}(0[1-9]|1[0-2])$", "description": "The budget month, in UTC, in which the attempt was reserved." },
-    "at_ms": { "type": "string", "pattern": "^[0-9]{1,15}$", "description": "When the attempt was closed, in ms since 1970, by the clock of Redis." }
+    "at_ms": { "type": "string", "pattern": "^[0-9]{1,15}$", "description": "When the attempt was closed, in ms since 1970, by the clock of Redis." },
+    "adjusts": { "const": "1", "description": "Present if the attempt was already charged as `uncertain_hold`, with its estimated tokens and cost. `result` then has the real tokens." }
   },
   "$defs": {
     "id": { "type": "string", "pattern": "^[a-z0-9_]{1,64}$" },
@@ -42,7 +43,7 @@
       "properties": {
         "kind": { "enum": ["settlement", "uncertain_hold"], "description": "`uncertain_hold`: nobody knows what the provider did, so the estimate is charged in full." },
         "basis": { "enum": ["provider_reported", "estimated"] },
-        "outcome": { "enum": ["completed", "provider_error", "partial", "deadline", "client_cancelled", "client_stalled", "shutdown", "panic"] },
+        "outcome": { "enum": ["completed", "provider_error", "partial", "deadline", "client_cancelled", "client_stalled", "shutdown", "panic", "gateway_lost"] },
         "input_tokens": { "$ref": "#/$defs/count" },
         "output_tokens": { "$ref": "#/$defs/count" }
       }

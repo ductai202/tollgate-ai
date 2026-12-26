@@ -1,0 +1,27 @@
+flowchart LR
+  subgraph gw["Every gateway (Go)"]
+    sweeper["Sweep,<br/>every 15 s"]
+    gate["admission.Redis"]
+  end
+  subgraph redis["Redis"]
+    ends["reservations:expiry"]
+    mark["hydrated"]
+    counters["budget: spent"]
+    stream["usage-events"]
+  end
+  sweeper -->|"past their end"| ends
+  sweeper -->|"charge the estimate"| stream
+  gate -->|"no mark, or 100,000<br/>events: 503"| mark
+  subgraph cp["Control plane (.NET)"]
+    recorder["UsageRecorder<br/>records, and compares<br/>every minute, or when<br/>the mark is missing"]
+    corrections["Corrections"]
+  end
+  stream --> recorder
+  recorder -->|"charges"| ledger[("usage_entries")]
+  ledger -->|"sums of the month"| recorder
+  recorder -->|"one script:<br/>sums + events that wait"| counters
+  recorder --> mark
+  admin["Platform administrator"] -->|"right cost, reason"| corrections
+  corrections -->|"adjustment and audit event"| ledger
+  classDef guard fill:#dbeafe,stroke:#1d4ed8,color:#0b1b3f
+  class sweeper,recorder,mark,ledger guard

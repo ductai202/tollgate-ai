@@ -1,0 +1,17 @@
+sequenceDiagram
+  autonumber
+  participant A as Gateway A
+  participant R as Redis
+  participant B as Gateway B
+  participant L as Ledger
+  A->>R: Reserve 70 for one attempt
+  Note over A: Killed, or cut off
+  Note over R: 11 minutes later, the attempt is past its end
+  B->>R: Sweep: close it, and charge the full 70
+  R->>L: uncertain_hold, 70
+  opt A was only cut off, and comes back
+    A->>R: Close: the real cost was 30
+    Note over R: Already swept, so only the difference counts
+    R->>L: adjustment, −40
+  end
+  Note over L: The sum is 30, or 70 if nobody ever knew better

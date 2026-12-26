@@ -76,9 +76,9 @@ public abstract class RedisWorker(IConfiguration configuration) : BackgroundServ
                 }
             }
         }
-        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        catch (Exception) when (stoppingToken.IsCancellationRequested)
         {
-            // The control plane is stopping.
+            // The control plane is stopping. A command to Redis cannot be cancelled, and can end with an error of its own.
         }
         finally
         {

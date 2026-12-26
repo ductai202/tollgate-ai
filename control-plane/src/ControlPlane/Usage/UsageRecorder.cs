@@ -1,9 +1,11 @@
+using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Npgsql;
 using StackExchange.Redis;
 using Tollgate.ControlPlane.Data;
+using Tollgate.ControlPlane.Revocation;
 using IDatabase = StackExchange.Redis.IDatabase;
 
 namespace Tollgate.ControlPlane.Usage;
@@ -11,10 +13,11 @@ namespace Tollgate.ControlPlane.Usage;
 /// <summary>
 /// Moves usage events from Redis to the ledger. An event leaves Redis only after its row is committed, and the
 /// database allows one charge per attempt, so events may come twice and in any order (ADR-0003).
+/// Then it compares the budget counters in Redis with the ledger. See docs/architecture/limits-and-ledger.md, 5c.
 /// </summary>
 public sealed partial class UsageRecorder(IConfiguration configuration, ILogger<UsageRecorder> log) : RedisWorker(configuration)
 {
-    private const string Stream = "usage-events";
+    public const string Stream = "usage-events";
     private const long LockId = 7_655_002; // the relay has the one before
 
     private const string Columns = """
@@ -26,6 +29,12 @@ public sealed partial class UsageRecorder(IConfiguration configuration, ILogger<
 
     /// <summary>What was logged about events that are still in Redis, so that a batch that is repeated does not log it again.</summary>
     private readonly HashSet<string> logged = [];
+
+    private const int ManyWaiting = 10_000; // gateways stop at 100,000
+    private long? compared, warned;
+
+    /// <summary>How long a counter can stay wrong.</summary>
+    public TimeSpan ComparePause { get; init; } = TimeSpan.FromMinutes(1);
 
     private sealed record Event(StreamEntry Source, UsageEntry Entry);
 
@@ -41,6 +50,14 @@ public sealed partial class UsageRecorder(IConfiguration configuration, ILogger<
     /// </summary>
     protected override async Task<int?> RunBatchAsync(IDatabase redis, CancellationToken cancel)
     {
+        // Before the database, because it may be the reason why events wait. And before the events are read, or a
+        // deletion by another recorder could stay unseen.
+        var state = await BudgetCounters.LookAsync(redis);
+        if (state.Waiting > ManyWaiting && IsOver(warned, TimeSpan.FromMinutes(1)))
+        {
+            warned = Stopwatch.GetTimestamp();
+            LogManyWaiting(log, state.Waiting);
+        }
         await using var db = OpenDatabase();
         await using var transaction = await db.Database.BeginTransactionAsync(cancel);
         if (!await db.TryLockAsync(LockId, cancel))
@@ -72,6 +89,17 @@ public sealed partial class UsageRecorder(IConfiguration configuration, ILogger<
                 VALUES ({source.Id.ToString()}, {UsageEvent.RawFields(source.Values)}::json, {reason}, {Clock.Now}) ON CONFLICT DO NOTHING
                 """, cancel);
         }
+        // After a full batch many more events can wait. The script would have to read them all, and Redis stands still meanwhile.
+        int? wrong = null;
+        if (batch.Length < BatchSize && (!state.Marked || IsOver(compared, ComparePause)))
+        {
+            var sums = await BudgetCounters.SumAsync(db, state.Month, cancel);
+            var markers = state.Marked ? [] : await Outbox.LastDayAsync(db, cancel); // those of revoked keys are gone too
+            // Before the commit, because it needs the locks. If the commit fails, the counters are still right: they have
+            // this batch, and it stays in the stream. And before the deletion, which would look like that of another recorder.
+            wrong = await BudgetCounters.ReplaceAsync(redis, state, batch.LastOrDefault().Id, markers, sums);
+            compared = wrong is null ? compared : Stopwatch.GetTimestamp();
+        }
         await transaction.CommitAsync(cancel);
 
         foreach (var (source, _) in rejects.Where(r => logged.Add(r.Source.Id.ToString())))
@@ -82,6 +110,10 @@ public sealed partial class UsageRecorder(IConfiguration configuration, ILogger<
         {
             LogConflict(log, entry.RequestId);
         }
+        if (wrong is > 0)
+        {
+            LogWrongCounters(log, wrong.Value);
+        }
         if (batch.Length > 0)
         {
             await redis.StreamDeleteAsync(Stream, [.. batch.Select(e => e.Id)]);
@@ -89,6 +121,8 @@ public sealed partial class UsageRecorder(IConfiguration configuration, ILogger<
         logged.Clear();
         return batch.Length;
     }
+
+    private static bool IsOver(long? since, TimeSpan pause) => since is not { } start || Stopwatch.GetElapsedTime(start) >= pause;
 
     /// <summary>
     /// Adds the entries that are not there yet, and returns their number. If the database refuses the values of one,
@@ -131,6 +165,7 @@ public sealed partial class UsageRecorder(IConfiguration configuration, ILogger<
     /// <summary>Events whose attempt has another charge in the ledger. The first one stays.</summary>
     private static async Task<List<Event>> FindConflictsAsync(ControlPlaneDb db, List<Event> events, CancellationToken cancel)
     {
+        events = events.FindAll(e => e.Entry.Kind != UsageEntry.Adjustment); // one of these is no second charge
         var requests = events.Select(e => e.Entry.RequestId).Distinct().ToList();
         var stored = await db.UsageEntries.IgnoreQueryFilters().AsNoTracking()
             .Where(e => requests.Contains(e.RequestId) && e.Kind != UsageEntry.Adjustment)
@@ -153,6 +188,12 @@ public sealed partial class UsageRecorder(IConfiguration configuration, ILogger<
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Usage events reach the ledger again")]
     private static partial void LogWorking(ILogger logger);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Count} usage events wait in Redis. At 100000, gateways admit no more requests")]
+    private static partial void LogManyWaiting(ILogger logger, long count);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Count} budget counters did not match the ledger, and were repaired. This is normal after a correction by hand. Otherwise Redis lost data")]
+    private static partial void LogWrongCounters(ILogger logger, int count);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "The usage event {StreamId} is not valid, and is now in usage_rejects")]
     private static partial void LogRejected(ILogger logger, string streamId);

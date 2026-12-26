@@ -195,6 +195,20 @@ public sealed class DatabaseTests(PostgresServer server)
         Assert.Equal("30s", (await db.Database.SqlQuery<string>($"SELECT current_setting('idle_in_transaction_session_timeout') AS \"Value\"").ToListAsync()).Single());
     }
 
+    [Fact]
+    public async Task Only_the_save_of_a_correction_may_add_to_the_ledger()
+    {
+        var world = await World.CreateAsync(server.Api);
+        await using var db = NewDb();
+        await using var transaction = await db.Database.BeginTransactionAsync();
+        await db.UseTenantAsync(world.Tenant, CancellationToken.None);
+        await db.SaveToLedgerAsync(CancellationToken.None);
+        Assert.Equal(0, await db.UsageEntries.IgnoreQueryFilters().CountAsync(e => e.TenantId != world.Tenant));
+        var error = await Assert.ThrowsAsync<PostgresException>(() => db.Database.ExecuteSqlRawAsync(Ledger.Insert(
+            $"VALUES ('{world.Tenant}', 'p', 'k', '{World.Unique("req")}', 1, 'settlement', 0, 'estimated', 'completed', 'a', 'd', 1, 1, 0, 0, 0, 0, 0, '202612', now(), now())")));
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, error.SqlState);
+    }
+
     [Theory]
     [InlineData("UPDATE usage_entries SET cost_micro_usd = 0")]
     [InlineData("DELETE FROM usage_entries")]

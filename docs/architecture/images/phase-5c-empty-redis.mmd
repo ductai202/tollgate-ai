@@ -1,0 +1,17 @@
+sequenceDiagram
+  autonumber
+  participant C as Client
+  participant G as Gateway
+  participant R as Redis
+  participant P as Control plane
+  participant D as PostgreSQL
+  Note over R: Restarted without its data
+  C->>G: Request
+  G->>R: admit.lua: the mark is missing
+  G-->>C: 503 admission_unavailable, retry after 1 s
+  P->>R: The mark is missing
+  P->>D: Take the locks, sum the ledger of this month,<br/>read the revocations of the last 24 hours
+  P->>R: One script: write the revocations,<br/>spent = sums + events that wait, then set the mark
+  C->>G: Request again
+  G->>R: admit.lua: checked against the right sums
+  G-->>C: Answer

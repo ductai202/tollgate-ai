@@ -1,12 +1,14 @@
 """Break the gateway on purpose and check that a test notices.
 
 Each mutation replaces one piece of source through `go test -overlay`, so the
-working tree is never modified. Needs the Redis of the gateway README. Usage: python tests/mutation/run.py [name ...]
+working tree is never modified. Needs Docker, because each worker gets its own Redis:
+a broken sweeper would spoil the tests of its neighbours. Usage: python tests/mutation/run.py [name ...]
 """
 
 import json
 import os
 import pathlib
+import queue
 import re
 import subprocess
 import sys
@@ -104,16 +106,31 @@ MUTATIONS = {
     "believe-early-usage": ("INV-08", CHAT, "if finished {", "if true {"),
     "free-timeouts": ("INV-08", RESERVE, "case http.StatusRequestTimeout:\n\t\treturn false", "case http.StatusRequestTimeout:\n\t\treturn true"),
     "wrong-month": ("INV-01", CLOSE, "stored[3] or month_of(now)", "month_of(now)"),
-    "close-twice": ("INV-05", CLOSE, "if redis.call('EXISTS', KEYS[3]) == 1 then return 0 end", ""),
+    "close-twice": ("INV-05", CLOSE, "if mark == '1' or (mark and abandoned) then return 0 end", ""),
+    "forget-empty-redis": ("FS-15", ADMIT, "if ARGV[6] == '1' and", "if false and"),
+    "endless-backlog": ("FS-19", ADMIT, "KEYS[5]) >= most", "KEYS[5]) > most"),
+    "never-sweep": ("FS-13", ADMISSION, "Stop: strconv.FormatInt(now.UnixMilli(), 10)", "Stop: strconv.FormatInt(now.UnixMilli()*0, 10)"),
+    "sweep-too-early": ("INV-08", ADMISSION, "Stop: strconv.FormatInt(now.UnixMilli(), 10)", "Stop: strconv.FormatInt(now.UnixMilli()*2, 10)"),
+    "stop-at-unreadable": ("FS-13", ADMISSION, "return closed, err\n\t\t\t}\n\t\t\tcontinue\n", "return closed, err\n\t\t\t}\n\t\t\treturn closed, problem\n"),
+    "keep-unreadable": ("FS-13", ADMISSION, "pipe.ZRem(ctx, ends, name)", ""),
+    "events-for-nobody": ("availability", ADMISSION, "document, abandoned, !r.options.NoLedger}", "document, abandoned, true}"),
+    "cap-for-nobody": ("availability", ADMISSION, "settings.MostEvents = -1", "settings.MostEvents = 1"),
+    "gate-off": ("FS-15", MAIN, 'options.Rebuilt = getenv("TOLLGATE_CONTROL_PLANE_URL") != ""', "options.Rebuilt = false"),
+    "forget-held-soon": ("FS-20", CLOSE, "month, 'EX', 86400)", "month, 'EX', 3600)"),
+    "marks-for-a-day": ("memory", CLOSE, "1, 'EX', 3600) end", "1, 'EX', 86400) end"),
+    "sweep-for-free": ("INV-08", ADMISSION, "OutputTokens: a.OutputTokens, Cost: stored.Cost,", "OutputTokens: a.OutputTokens,"),
+    "charge-late-close-again": ("FS-20", CLOSE, "tonumber(ARGV[3]) - tonumber(held)", "tonumber(ARGV[3])"),
+    "forget-sweep": ("FS-20", CLOSE, "if abandoned then\n", "if false then\n"),
+    "keep-dead-connection": ("availability", UPSTREAM, "SendPingTimeout: config.ProviderPing", "SendPingTimeout: 0"),
     "refill-new-limit": ("INV-04", CLOSE, "if rate == tpm or back < 0 then", "if true then"),
     "cut-new-limit": ("availability", CLOSE, "tonumber(bucket[3]) or tpm", "tpm"),
-    "late-admission": ("FS-13", CLOSE, "redis.call('SET', KEYS[3], 1, 'EX', 3600)\n", ""),
+    "late-admission": ("FS-13", CLOSE, "  closed()\n  return 0", "  return 0"),
     "crowd-out": ("FS-14", RESERVE, "ex.server.settle(ex.server.doubtful, request, nil)", "ex.server.settle(ex.server.settling, request, nil)"),
     "paused-limit-stops-policy": ("availability", POLICY, "(*l.Burst == 0 && *l.RPM != 0)", "(*l.Burst == 0) != (*l.RPM == 0)"),
     "keep-lease": ("FS-13", CLOSE, "redis.call('ZREM', inflight, ARGV[1])", ""),
     "refund-unknown": ("INV-08", RESERVE, "OutputTokens: attempt.OutputTokens, Cost: ex.reserved.Cost,", "OutputTokens: attempt.OutputTokens,"),
     "forgive-overuse": ("INV-04", CLOSE, "level = math.min(full, level + back * minute)", "level = math.min(full, math.max(0, level + back * minute))"),
-    "plain-redis": ("T-09", ADMISSION, 'if u.Scheme == "redis" && !insecure {', "if false {"),
+    "plain-redis": ("T-09", ADMISSION, 'if u.Scheme == "redis" && !settings.Insecure {', "if false {"),
     "repeat-admission": ("INV-04", ADMISSION, "options.MaxRetries = -1", "options.MaxRetries = 3"),
     "admit-without-redis": ("fail closed", RESERVE, "return errAdmissionUnavailable()\n\t}\n\tif decision", "return nil\n\t}\n\tif decision"),
     "forget-lost-admission": ("INV-08", RESERVE, "if !errors.Is(err, admission.ErrNotAsked) {", "if false && !errors.Is(err, admission.ErrNotAsked) {"),
@@ -121,7 +138,7 @@ MUTATIONS = {
     "spend-past-budget": ("INV-04", ADMIT, "taken + cost > s.budget", "taken > s.budget"),
     "ignore-reserved": ("INV-04", ADMIT, "+ tonumber(stored[2] or 0)", ""),
     "budget-optional": ("fail closed", ADMISSION, "budget = max(budget, 0)", "_ = budget"),
-    "no-event": ("INV-08", CLOSE, "if charged then\n  redis.call('XADD'", "if false then\n  redis.call('XADD'"),
+    "no-event": ("INV-08", CLOSE, "if charged and ledger then", "if false then"),
     "forget-spending": ("INV-04", CLOSE, "if charged then redis.call('HINCRBY', spending, 'spent', ARGV[3]) end", ""),
     "keep-reserved": ("INV-04", CLOSE, "if reserved and stored[2] ~= '0' then", "if false then"),
     "lose-orphan": ("INV-08", CLOSE, "if not reserved and not charged then", "if not reserved then"),
@@ -137,6 +154,14 @@ MUTATIONS = {
 }
 
 
+WORKERS = 4
+servers = queue.SimpleQueue()
+
+
+def docker(*arguments):
+    return subprocess.run(["docker", *arguments], check=True, capture_output=True, text=True).stdout.strip()
+
+
 def run(name):
     guards, file, original, replacement = MUTATIONS[name]
     source = GATEWAY / file
@@ -148,11 +173,13 @@ def run(name):
         mutant.write_text(text.replace(original, replacement), encoding="utf-8")
         overlay = pathlib.Path(directory, "overlay.json")
         overlay.write_text(json.dumps({"Replace": {str(source): str(mutant)}}), encoding="utf-8")
+        redis = servers.get()
         result = subprocess.run(
             ["go", "test", "-vet=off", "-failfast", "-timeout=60s", f"-overlay={overlay}", "./internal/...", "./cmd/..."],
-            env=dict(os.environ, CI="true"),  # a test without its Redis must fail, not be skipped
+            env=dict(os.environ, CI="true", TOLLGATE_TEST_REDIS=f"redis://{redis}"),  # a test without its Redis must fail, not be skipped
             cwd=GATEWAY, capture_output=True, text=True, encoding="utf-8", errors="replace",
         )
+        servers.put(redis)
     output = result.stdout + result.stderr
     if "[build failed]" in output:
         return name, guards, "INVALID", "does not compile"
@@ -164,8 +191,16 @@ def run(name):
 
 def main():
     names = sys.argv[1:] or list(MUTATIONS)
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        results = list(pool.map(run, names))
+    containers = []
+    try:
+        for _ in range(min(WORKERS, len(names))):
+            containers.append(docker("run", "--detach", "--rm", "--publish", "127.0.0.1::6379", "redis:8-alpine", "redis-server", "--save", ""))
+            servers.put(docker("port", containers[-1], "6379/tcp").splitlines()[0])
+        with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+            results = list(pool.map(run, names))
+    finally:
+        if containers:
+            docker("rm", "--force", *containers)
     for name, guards, verdict, detail in results:
         print(f"{verdict:8}  {name:24} {guards:12} {detail}")
     caught = sum(verdict == "caught" for _, _, verdict, _ in results)

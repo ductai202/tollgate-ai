@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/ductai202/tollgate-ai/gateway/internal/policy"
+	"github.com/ductai202/tollgate-ai/gateway/internal/server"
 )
 
 func environment(overrides map[string]string) func(string) string {
@@ -58,6 +59,20 @@ func TestRefusesToStartWithUnsafeConfiguration(t *testing.T) {
 				t.Errorf("run = %v, want an error about %q", err, test.want)
 			}
 		})
+	}
+}
+
+func TestOnlyAControlPlaneMakesTheGatewayWaitForIt(t *testing.T) {
+	alone, err := counterOptions(environment(nil))
+	if err != nil || alone.Rebuilt || !alone.NoLedger {
+		t.Errorf("with a file: %+v, %v", alone, err)
+	}
+	managed, err := counterOptions(environment(map[string]string{"TOLLGATE_SNAPSHOT_FILE": "", "TOLLGATE_CONTROL_PLANE_URL": "https://control.example.com"}))
+	if err != nil || !managed.Rebuilt || managed.NoLedger {
+		t.Errorf("with a control plane: %+v, %v", managed, err)
+	}
+	if longest := server.DefaultConfig().RequestTimeout; managed.Lease <= longest {
+		t.Errorf("a lease of %v ends before a request of %v", managed.Lease, longest)
 	}
 }
 

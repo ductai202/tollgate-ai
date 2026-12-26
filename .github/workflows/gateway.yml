@@ -43,8 +43,6 @@ jobs:
   mutation:
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    services:
-      redis: { image: redis:8-alpine, ports: ["16379:6379"], options: --health-cmd "redis-cli ping" --health-interval 2s --health-retries 15 }
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/setup-go@v7.1.0

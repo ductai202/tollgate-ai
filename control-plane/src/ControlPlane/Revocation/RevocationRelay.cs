@@ -11,10 +11,10 @@ namespace Tollgate.ControlPlane.Revocation;
 /// </summary>
 public sealed partial class RevocationRelay(IConfiguration configuration, ILogger<RevocationRelay> log) : RedisWorker(configuration)
 {
-    private const long LockId = 7_655_001; // any number that nothing else in this database uses. The recorder has the next one
+    public const long LockId = 7_655_001; // any number that nothing else in this database uses. The recorder has the next one
 
     /// <summary>Longer than the 15 minutes that a gateway may use an old snapshot, which still has the key.</summary>
-    private static readonly TimeSpan MarkerLife = TimeSpan.FromHours(24);
+    public static readonly TimeSpan MarkerLife = TimeSpan.FromHours(24);
     private static readonly TimeSpan CleanUpPause = TimeSpan.FromHours(1), KeepSent = TimeSpan.FromDays(30);
 
     /// <summary>Well below the time after which PostgreSQL ends the transaction, and with it the lock (UseRelayAsync).</summary>

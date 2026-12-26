@@ -17,8 +17,8 @@ public sealed class UsageTests(PostgresServer server, RoutingDatabase database) 
 
     public async ValueTask InitializeAsync()
     {
-        redis = await ConnectionMultiplexer.ConnectAsync(RedisConnection);
-        await redis.GetDatabase().KeyDeleteAsync(Stream);
+        redis = await ConnectionMultiplexer.ConnectAsync(RedisConnection + ",allowAdmin=true");
+        await redis.GetDatabase().ExecuteAsync("FLUSHDB"); // also the counters, which these tests do not keep
     }
 
     public ValueTask DisposeAsync() => redis.DisposeAsync();
@@ -47,6 +47,9 @@ public sealed class UsageTests(PostgresServer server, RoutingDatabase database) 
     {
         (r["kind"], r["basis"], r["outcome"], r["input_tokens"], r["output_tokens"]) = ("uncertain_hold", "estimated", "deadline", 40, 1024);
     }, fields: f => f["cost_micro_usd"] = "9876");
+
+    /// <summary>The gateway of a swept attempt came back. The estimate was 40 and 1024 tokens.</summary>
+    private static JsonObject Adjusting(string request, string difference) => Event(request, fields: f => (f["cost_micro_usd"], f["adjusts"]) = (difference, "1"));
 
     private async Task<string> Add(params NameValueEntry[] fields) => (await redis.GetDatabase().StreamAddAsync(Stream, fields)).ToString();
 
@@ -152,12 +155,60 @@ public sealed class UsageTests(PostgresServer server, RoutingDatabase database) 
         }
     }
 
+    [Theory]
+    [InlineData(false, "-8626")]
+    [InlineData(true, "-8626")]
+    [InlineData(false, "0")]
+    [InlineData(true, "24")]
+    public async Task The_difference_of_a_lost_attempt_counts_once_before_or_after_its_charge(bool first, string difference)
+    {
+        var request = Request();
+        var held = Event(request, result: r =>
+            (r["kind"], r["basis"], r["outcome"], r["input_tokens"], r["output_tokens"]) = ("uncertain_hold", "estimated", "gateway_lost", 40, 1024),
+            fields: f => f["cost_micro_usd"] = "9876");
+        JsonObject[] events = first ? [Adjusting(request, difference), held] : [held, Adjusting(request, difference)];
+        await using var recorder = Start();
+        for (var round = 0; round < 2; round++)
+        {
+            foreach (var usage in events)
+            {
+                await Add(usage);
+                await Add(usage);
+                await Drained();
+            }
+        }
+        // Kind, number, basis, outcome, estimated tokens, tokens, and cost.
+        Assert.Equal(
+            [$"adjustment 1 provider_reported completed 0 0 -15 -914 {difference} 202612", "uncertain_hold 0 estimated gateway_lost 40 1024 40 1024 9876 202612"],
+            await Read($"""
+                SELECT concat_ws(' ', kind, sequence, basis, outcome, estimated_input_tokens, estimated_output_tokens, input_tokens, output_tokens, cost_micro_usd, month)
+                FROM usage_entries WHERE request_id = '{request}' ORDER BY kind
+                """));
+        Assert.Equal(0, recorder.Problems);
+    }
+
+    [Fact]
+    public async Task A_second_charge_is_still_reported_next_to_an_adjustment()
+    {
+        var request = Request();
+        await Add(Uncertain(request));
+        await Add(Adjusting(request, "-1"));
+        await Add(Adjusting(request, "-1"));
+        await Add(Event(request));
+        await using var recorder = Start();
+        await Drained();
+        Assert.Equal(["1 uncertain_hold 9876", "1 adjustment -1"], await Charges(request));
+        await Until(() => Task.FromResult(recorder.Problems > 0), "the error");
+        Assert.Contains(request, Assert.Single(recorder.Logs, l => l.Level == LogLevel.Error).Text, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task A_crash_after_the_commit_repeats_harmlessly()
     {
         string request = Request(), user = World.Unique("recorder");
         var acl = redis.GetDatabase();
-        await acl.ExecuteAsync("ACL", "SETUSER", user, "on", ">test-only", "~" + Stream, "+xrange", "+ping", "+echo", "+hello", "+select");
+        await acl.ExecuteAsync("ACL", "SETUSER", user, "on", ">test-only", "~" + Stream, "~hydrated", "~budget:*",
+            "+eval", "+exists", "+time", "+xinfo", "+hget", "+hset", "+hincrby", "+expire", "+set", "+xrange", "+ping", "+echo", "+hello", "+select");
         await using (var stuck = new Recorder(database.AppConnection, $"{RedisConnection},user={user},password=test-only"))
         {
             await Add(Event(request));
@@ -226,7 +277,8 @@ public sealed class UsageTests(PostgresServer server, RoutingDatabase database) 
         await Drained();
         var list = string.Join(',', requests.Concat(late).Select(r => $"'{r}'"));
         Assert.Equal(["2400 2400"], await Read($"SELECT count(*) || ' ' || count(DISTINCT request_id) FROM usage_entries WHERE request_id IN ({list})"));
-        Assert.Equal(0, one.Problems + two.Problems);
+        // These events never went through close.lua, so a comparison rightly finds counters without them.
+        Assert.DoesNotContain(one.Logs.Concat(two.Logs), l => l.Level >= LogLevel.Warning && !l.Text.Contains("counters did not match", StringComparison.Ordinal));
     }
 
     /// <summary>Each of these breaks one rule of the schema.</summary>
@@ -241,6 +293,14 @@ public sealed class UsageTests(PostgresServer server, RoutingDatabase database) 
         ["month 0"] = Event("canary", fields: f => f["month"] = "202600"),
         ["other digits"] = Event("canary", fields: f => f["month"] = "20261٢"),
         ["a negative cost"] = Event("canary", fields: f => f["cost_micro_usd"] = "-1"),
+        ["a cost of minus nothing"] = Event("canary", fields: f => f["cost_micro_usd"] = "-0"),
+        ["another adjusts"] = Event("canary", fields: f => f["adjusts"] = "0"),
+        ["an empty adjusts"] = Event("canary", fields: f => f["adjusts"] = ""),
+        ["only a minus"] = Adjusting("canary", "-"),
+        ["two minuses"] = Adjusting("canary", "--1"),
+        ["a plus"] = Adjusting("canary", "+1"),
+        ["a difference that is too long"] = Adjusting("canary", "-" + new string('9', 17)),
+        ["an adjusting event without a time"] = Event("canary", fields: f => (f["adjusts"], f["at_ms"]) = ("1", "")),
         ["a cost with a fraction"] = Event("canary", fields: f => f["cost_micro_usd"] = "1.5"),
         ["a cost that is too long"] = Event("canary", fields: f => f["cost_micro_usd"] = new string('9', 17)),
         ["no time"] = Event("canary", fields: f => f["at_ms"] = ""),

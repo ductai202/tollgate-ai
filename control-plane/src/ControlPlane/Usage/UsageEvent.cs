@@ -14,9 +14,10 @@ namespace Tollgate.ControlPlane.Usage;
 /// <summary>Reads what contracts/usage/usage-event.schema.json describes, and refuses everything else.</summary>
 public static class UsageEvent
 {
+    private const string Adjusts = "adjusts";
     private static readonly string[] Names = ["v", "attempt", "result", "cost_micro_usd", "month", "at_ms"];
     private static readonly string[] Outcomes =
-        ["completed", "provider_error", "partial", "deadline", "client_cancelled", "client_stalled", "shutdown", "panic"];
+        ["completed", "provider_error", "partial", "deadline", "client_cancelled", "client_stalled", "shutdown", "panic", UsageEntry.GatewayLost];
 
     /// <summary>The largest count in the contract. With it, the sums of a month fit into 64 bits.</summary>
     private const long MostTokens = 1_000_000_000_000;
@@ -41,7 +42,10 @@ public static class UsageEvent
     public static UsageEntry? Read(NameValueEntry[] fields, DateTimeOffset now, out string reason)
     {
         reason = "";
-        if (!fields.Select(f => (string?)f.Name).Order(StringComparer.Ordinal).SequenceEqual(Names.Order(StringComparer.Ordinal)))
+        // The attempt was charged before, with its estimate. This event holds the difference.
+        var adjusts = fields.Any(f => f.Name == Adjusts);
+        var names = adjusts ? Names.Append(Adjusts) : Names;
+        if (!fields.Select(f => (string?)f.Name).Order(StringComparer.Ordinal).SequenceEqual(names.Order(StringComparer.Ordinal)))
         {
             reason = "It does not have exactly the fields of the contract.";
             return null;
@@ -50,6 +54,11 @@ public static class UsageEvent
         if (Text("v") != "1")
         {
             reason = "v is not 1.";
+            return null;
+        }
+        if (adjusts && Text(Adjusts) != "1")
+        {
+            reason = "adjusts is not 1.";
             return null;
         }
         if (!TryParse<Attempt>(Text("attempt"), out var a))
@@ -62,6 +71,8 @@ public static class UsageEvent
             reason = "result is not the JSON of the contract.";
             return null;
         }
+        var amount = Text("cost_micro_usd");
+        var negative = adjusts && amount.StartsWith('-');
         long cost = 0, time = 0;
         reason =
             !Ids.IsValid(a.RequestId) ? "request_id is not valid."
@@ -76,7 +87,7 @@ public static class UsageEvent
             : r.Kind is not (UsageEntry.Settlement or UsageEntry.UncertainHold) ? "kind is not valid."
             : r.Basis is not (UsageEntry.ProviderReported or UsageEntry.Estimated) ? "basis is not valid."
             : !Outcomes.Contains(r.Outcome) ? "outcome is not valid."
-            : !TryDigits(Text("cost_micro_usd"), 1, 16, out cost) ? "cost_micro_usd is not valid."
+            : !TryDigits(negative ? amount[1..] : amount, 1, 16, out cost) ? "cost_micro_usd is not valid."
             : !TryDigits(Text("month"), 6, 6, out var month) || month % 100 is < 1 or > 12 ? "month is not valid."
             : !TryDigits(Text("at_ms"), 1, 15, out time) || time > DateTimeOffset.MaxValue.ToUnixTimeMilliseconds() ? "at_ms is not valid."
             : "";
@@ -87,18 +98,19 @@ public static class UsageEvent
             ApiKeyId = a.ApiKeyId,
             RequestId = a.RequestId,
             AttemptNo = a.AttemptNo,
-            Kind = r.Kind,
+            Kind = adjusts ? UsageEntry.Adjustment : r.Kind,
+            Sequence = adjusts ? 1 : 0,
             Basis = r.Basis,
             Outcome = r.Outcome,
             Alias = a.Alias,
             DeploymentId = a.DeploymentId,
             PriceVersion = a.PriceVersion,
             PolicyVersion = a.PolicyVersion,
-            EstimatedInputTokens = a.EstimatedInputTokens,
-            EstimatedOutputTokens = a.EstimatedOutputTokens,
-            InputTokens = r.InputTokens,
-            OutputTokens = r.OutputTokens,
-            CostMicroUsd = cost,
+            EstimatedInputTokens = adjusts ? 0 : a.EstimatedInputTokens,
+            EstimatedOutputTokens = adjusts ? 0 : a.EstimatedOutputTokens,
+            InputTokens = adjusts ? r.InputTokens - a.EstimatedInputTokens : r.InputTokens,
+            OutputTokens = adjusts ? r.OutputTokens - a.EstimatedOutputTokens : r.OutputTokens,
+            CostMicroUsd = negative ? -cost : cost,
             Month = Text("month"),
             OccurredAt = DateTimeOffset.FromUnixTimeMilliseconds(time),
             RecordedAt = now,

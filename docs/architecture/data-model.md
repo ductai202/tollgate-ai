@@ -92,7 +92,9 @@ The brief lists organizations and tenants. In v1 the **tenant** is the single is
 | `inflight:{scope}:{id}` | Sorted set | Concurrency leases by expiry |
 | `budget:{scope}:{id}:{yyyymm}` | Hash | `spent` and `reserved`, in micro-USD |
 | `reservation:{request}:{attempt}` | String in 5a, hash from 5b | Estimated tokens of one open attempt |
+| `closed:{request}:{attempt}` | String, 1 h, or 24 h after a sweep | Stops a second close. After a sweep it holds what was charged |
 | `reservations:expiry` | Sorted set | Work list for the sweeper |
+| `reservations:unreadable` | Sorted set | What the sweeper could not read. Normally absent |
 | `usage-events` | Stream | Consumed by the control plane, deleted after commit |
 
 Budget months follow UTC. An attempt is charged to the month in which it was reserved, even if it settles in the next one.

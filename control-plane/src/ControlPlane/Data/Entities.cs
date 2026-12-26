@@ -103,6 +103,8 @@ public sealed class UsageEntry : ITenantOwned
 {
     public const string Settlement = "settlement", UncertainHold = "uncertain_hold", Adjustment = "adjustment";
     public const string Estimated = "estimated", ProviderReported = "provider_reported", Reconciled = "reconciled";
+    /// <summary>The outcome of an attempt that a gateway left open, and that another one closed.</summary>
+    public const string GatewayLost = "gateway_lost";
     public long Id { get; init; }
     public required string TenantId { get; init; }
     public required string ProjectId { get; init; }
@@ -110,7 +112,7 @@ public sealed class UsageEntry : ITenantOwned
     public required string RequestId { get; init; }
     public required int AttemptNo { get; init; }
     public required string Kind { get; init; }
-    /// <summary>0 for the charge.</summary>
+    /// <summary>0 for the charge, 1 if its gateway came back too late with the real cost, and from 2 on for corrections by hand.</summary>
     public int Sequence { get; init; }
     /// <summary>Where the numbers come from.</summary>
     public required string Basis { get; init; }

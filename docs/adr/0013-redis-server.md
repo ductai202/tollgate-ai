@@ -32,7 +32,7 @@ We accept the AGPLv3 for a server that we do not change. Someone who offers a mo
 
 ## Implementation
 
-- The scripts use strings, hashes, sorted sets, and `TIME`. They need no module and no Redis 8 command.
+- The scripts use strings, hashes, sorted sets, one stream, and `TIME`. They need no module and no Redis 8 command. The comparison with the ledger reads `entries-added` from `XINFO STREAM`, which needs Redis 7 or later.
 - The gateway uses go-redis, and the control plane uses StackExchange.Redis. Features that only some servers have are switched off in both.
 - Tests and the whole-system run use `redis:8-alpine`. **Valkey was not tested.**
 

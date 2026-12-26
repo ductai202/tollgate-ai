@@ -34,4 +34,23 @@ public static class Outbox
         await db.Database.ExecuteSqlAsync(
             $"INSERT INTO outbox (topic, payload, created_at) VALUES ({topic}, {payload}::jsonb, {Clock.Now})", cancel);
     }
+
+    /// <summary>
+    /// The markers of the last day, for a Redis that has lost its data, and if each must be there. It waits for a relay that
+    /// is sending, and none sends until the transaction ends. So write them before that, or they could undo a newer change.
+    /// The relay may send some of them again later, which is harmless.
+    /// </summary>
+    public static async Task<Dictionary<string, bool>> LastDayAsync(ControlPlaneDb db, CancellationToken cancel)
+    {
+        await db.UseRelayAsync(cancel);
+        await db.Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock({RevocationRelay.LockId})", cancel);
+        // Older markers have ended by themselves, and no snapshot is so old that it still has those keys.
+        var since = Clock.Now - RevocationRelay.MarkerLife;
+        var markers = new Dictionary<string, bool>();
+        foreach (var row in await db.Outbox.AsNoTracking().Where(m => m.CreatedAt > since).OrderBy(m => m.Id).ToListAsync(cancel))
+        {
+            markers[Marker.From(row.Payload).RedisKey] = row.Topic == OutboxMessage.Revoked; // the newest change counts
+        }
+        return markers;
+    }
 }

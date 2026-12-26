@@ -50,11 +50,12 @@ public sealed class AuditTests(PostgresServer server)
         var (app, adminConnection) = await server.NewDatabaseAsync("no_audit");
         await using var api = new ControlPlaneApi(app);
         var world = await World.CreateAsync(api);
+        await Ledger.AddAsync(adminConnection, world.Tenant, "req_1", 5);
         await Sql.RunAsync(adminConnection, "REVOKE INSERT ON audit_events FROM tollgate_app");
         async Task<string> Everything()
         {
             var rows = new List<string>();
-            foreach (var table in new[] { "tenants", "memberships", "projects", "api_keys", "limits", "outbox", "audit_events" })
+            foreach (var table in new[] { "tenants", "memberships", "projects", "api_keys", "limits", "outbox", "usage_entries", "audit_events" })
             {
                 rows.AddRange(await Sql.ReadAsync(adminConnection, $"SELECT row_to_json(t)::text FROM {table} t ORDER BY t::text"));
             }
@@ -76,6 +77,7 @@ public sealed class AuditTests(PostgresServer server)
             ("PUT", world.TenantPath + "/limits", new { rpm = 1 }),
             ("PUT", world.ProjectPath + "/limits", new { rpm = 1 }),
             ("PUT", world.KeyPath + "/limits", new { rpm = 1 }),
+            ("POST", world.TenantPath + "/usage/corrections", new { request_id = "req_1", attempt_no = 1, cost_micro_usd = 4, reason = "Invoice" }),
             ("POST", world.KeyPath + "/rotate", new { }),
             ("POST", world.KeyPath + "/revoke", null),
         };

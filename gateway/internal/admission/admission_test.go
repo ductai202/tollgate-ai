@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -24,7 +25,7 @@ import (
 
 func connect(t *testing.T, lease time.Duration) *Redis {
 	t.Helper()
-	r, err := Connect(redistest.Address(t), true, nil, lease)
+	r, err := Connect(redistest.Address(t), Options{Insecure: true, Lease: lease})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -342,6 +343,191 @@ func TestACallIsChargedEvenIfItsReservationIsLost(t *testing.T) {
 	r.spent(t, limited, "30", "<nil>")
 }
 
+// Covers INV-08, FS-13, and FS-20. The gateway is gone after the admission.
+func TestSweepChargesWhatNobodyClosed(t *testing.T) {
+	dying, r := connect(t, 50*time.Millisecond), connect(t, time.Minute)
+	limited := scopes()
+	limited[0].Concurrency = new(int64(1))
+	lost := priced(limited, 100, 70)
+	lost.Attempt.Alias, lost.Attempt.DeploymentID, lost.Attempt.PriceVersion, lost.Attempt.PolicyVersion = "chat", "d_1", 1, 1
+	dying.must(t, lost)
+	open := priced(scopes(), 100, 70)
+	r.must(t, open)
+	time.Sleep(60 * time.Millisecond)
+	sweep(t, r)
+	r.spent(t, limited, "70", "0")
+	r.spent(t, open.Scopes, "<nil>", "70") // not past its end
+	if decision := r.must(t, priced(limited, 1, 0)); decision.Refused != "" {
+		t.Errorf("the lease is still held: %+v", decision)
+	}
+	event := r.events(t, limited[0].ID)[0]
+	if text, _ := event["result"].(string); !strings.Contains(text, `"uncertain_hold"`) || !strings.Contains(text, `"gateway_lost"`) || event["adjusts"] != nil {
+		t.Errorf("event = %v", event)
+	}
+	sweep(t, r)
+	if n := len(r.events(t, limited[0].ID)); n != 1 {
+		t.Errorf("%d events after a second sweep", n)
+	}
+	followsTheContract(t, event)
+}
+
+func sweep(t *testing.T, r *Redis) {
+	t.Helper()
+	for {
+		n, err := r.Sweep(t.Context())
+		if err != nil && !strings.Contains(err.Error(), "cannot be read") { // see TestAnUnreadableReservationStopsNoOther
+			t.Fatal(err)
+		}
+		if n < mostSwept {
+			return
+		}
+	}
+}
+
+func TestUnreadableReservationsStopNoOther(t *testing.T) {
+	dying, r := connect(t, 50*time.Millisecond), connect(t, time.Minute)
+	prefix := redistest.ID("broken")
+	var names []string
+	pipe := r.client.TxPipeline()
+	plant := func(score float64, store func(key string)) {
+		name := prefix + ":" + strconv.Itoa(len(names))
+		names = append(names, name)
+		store("reservation:" + name)
+		pipe.ZAdd(t.Context(), ends, redis.Z{Score: score, Member: name}) // before all others
+	}
+	plant(1, func(key string) { pipe.HSet(t.Context(), key, "attempt", "{}", "cost", "canary") })
+	plant(1, func(key string) { pipe.Set(t.Context(), key, "canary", 0) })
+	for range mostSwept { // more than one page
+		plant(2, func(key string) { pipe.HSet(t.Context(), key, "attempt", "canary", "cost", 1) })
+	}
+	if _, err := pipe.Exec(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		for _, name := range names {
+			r.client.Del(context.Background(), "reservation:"+name)
+			r.client.ZRem(context.Background(), ends, name)
+			r.client.ZRem(context.Background(), unreadable, name)
+		}
+	}()
+	lost := priced(scopes(), 100, 70)
+	dying.must(t, lost)
+	time.Sleep(60 * time.Millisecond)
+	for range 2 {
+		if _, err := r.Sweep(t.Context()); err == nil || !strings.Contains(err.Error(), prefix) || strings.Contains(err.Error(), "canary") {
+			t.Errorf("error = %v", err)
+		}
+	}
+	sweep(t, r)
+	r.spent(t, lost.Scopes, "70", "0")
+	for _, name := range names {
+		if err := r.client.ZScore(t.Context(), unreadable, name).Err(); err != nil {
+			t.Fatalf("%s is lost: %v", name, err)
+		}
+	}
+}
+
+// Without a control plane nobody reads events, so they must neither fill Redis nor stop admission.
+func TestWithoutALedgerThereAreNoEvents(t *testing.T) {
+	r, err := Connect(redistest.Address(t), Options{Insecure: true, Lease: 20 * time.Millisecond, NoLedger: true, MostEvents: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = r.Disconnect() }()
+	limited := scopes()
+	for range 3 {
+		attempt := priced(limited, 1, 10)
+		if decision := r.must(t, attempt); decision.Refused != "" {
+			t.Fatal(decision)
+		}
+		r.end(t, attempt, &Result{Kind: Settlement, Basis: ProviderReported, Outcome: "completed", OutputTokens: 1, Cost: 10})
+	}
+	late := priced(limited, 1, 10)
+	r.must(t, late)
+	time.Sleep(30 * time.Millisecond)
+	sweep(t, r)
+	r.end(t, late, &Result{Kind: Settlement, Basis: ProviderReported, Outcome: "completed", OutputTokens: 1, Cost: 5})
+	r.spent(t, limited, "35", "0")
+	if events := r.events(t, limited[0].ID); len(events) != 0 {
+		t.Errorf("events = %v", events)
+	}
+}
+
+// Covers FS-20: the gateway was only slow, and knows the real cost after the sweep.
+func TestALateCloseCorrectsTheSweep(t *testing.T) {
+	dying, r := connect(t, 20*time.Millisecond), connect(t, time.Minute)
+	for name, test := range map[string]struct {
+		result     *Result
+		spent, sum string
+	}{
+		"cheaper":              {&Result{Kind: Settlement, Basis: ProviderReported, Outcome: "completed", OutputTokens: 7, Cost: 30}, "30", "-40"},
+		"dearer":               {&Result{Kind: Settlement, Basis: ProviderReported, Outcome: "completed", OutputTokens: 700, Cost: 90}, "90", "20"},
+		"provider did nothing": {nil, "0", "-70"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			limited := scopes()
+			attempt := priced(limited, 100, 70)
+			attempt.Attempt.Alias, attempt.Attempt.DeploymentID, attempt.Attempt.PriceVersion, attempt.Attempt.PolicyVersion = "chat", "d_1", 1, 1
+			dying.must(t, attempt)
+			time.Sleep(30 * time.Millisecond)
+			sweep(t, r)
+			mark := "closed:" + attempt.Attempt.Name()
+			if left := r.client.TTL(t.Context(), mark).Val(); left < 23*time.Hour || left > 24*time.Hour {
+				t.Errorf("a late gateway has %v to come back, want a day", left)
+			}
+			for range 2 {
+				r.end(t, attempt, test.result)
+				if left := r.client.TTL(t.Context(), mark).Val(); left < 50*time.Minute || left > time.Hour {
+					t.Errorf("a closed attempt stays for %v, want an hour", left)
+				}
+				r.spent(t, limited, test.spent, "0")
+			}
+			events := r.events(t, limited[0].ID)
+			if len(events) != 2 || events[1]["cost_micro_usd"] != test.sum || events[1]["adjusts"] != "1" {
+				t.Fatalf("events = %v", events)
+			}
+			followsTheContract(t, events[1])
+		})
+	}
+}
+
+// Covers FS-15. The mark is shared, so this uses keys of its own.
+func TestNobodyIsAdmittedUntilCountersAreRebuilt(t *testing.T) {
+	r := connect(t, time.Minute)
+	r.options.Rebuilt = true
+	ctx := t.Context()
+	r.client.Del(ctx, "hydrated")
+	limited := scopes()
+	before := r.content(t, limited)
+	if decision := r.must(t, request(limited, 1)); decision.Refused != NotRebuilt {
+		t.Errorf("without the mark: %+v", decision)
+	}
+	if !maps.Equal(before, r.content(t, limited)) {
+		t.Error("the refused request changed something")
+	}
+	r.client.Set(ctx, "hydrated", 1, 0)
+	defer r.client.Del(ctx, "hydrated")
+	if decision := r.must(t, request(limited, 1)); decision.Refused != "" {
+		t.Errorf("with the mark: %+v", decision)
+	}
+}
+
+// Covers FS-19.
+func TestTooManyWaitingEventsStopAdmission(t *testing.T) {
+	r := connect(t, time.Minute)
+	limited := scopes()
+	r.finish(t, request(limited, 1), 1, 1)
+	waiting := r.client.XLen(t.Context(), events).Val()
+	r.options.MostEvents = waiting
+	if decision := r.must(t, request(limited, 1)); decision.Refused != Backlog {
+		t.Errorf("%d of %d events: %+v", waiting, waiting, decision)
+	}
+	r.options.MostEvents = 1 << 40
+	if decision := r.must(t, request(limited, 1)); decision.Refused != "" {
+		t.Errorf("below the cap: %+v", decision)
+	}
+}
+
 func TestOnlyATenantNeedsABudget(t *testing.T) {
 	r := connect(t, time.Minute)
 	limited := scopes()
@@ -388,7 +574,28 @@ func TestMonthOfATime(t *testing.T) {
 
 // Covers the contract with the control plane, which reads the same example.
 func TestEventsFollowTheContract(t *testing.T) {
-	const contract = "../../../contracts/usage/"
+	raw, err := os.ReadFile(contract + "examples/settled.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var example map[string]any
+	if err := json.Unmarshal(raw, &example); err != nil {
+		t.Fatal(err)
+	}
+	followsTheContract(t, example)
+
+	r := connect(t, time.Minute)
+	limited := scopes()
+	attempt := priced(limited, 1, 60)
+	attempt.Attempt.Alias, attempt.Attempt.DeploymentID, attempt.Attempt.PriceVersion, attempt.Attempt.PolicyVersion = "chat", "d_1", 1, 1
+	r.finish(t, attempt, 1, 60)
+	followsTheContract(t, r.events(t, limited[0].ID)[0])
+}
+
+const contract = "../../../contracts/usage/"
+
+func followsTheContract(t *testing.T, event map[string]any) {
+	t.Helper()
 	compiler := jsonschema.NewCompiler()
 	check := func(part string, value any) {
 		t.Helper()
@@ -400,34 +607,15 @@ func TestEventsFollowTheContract(t *testing.T) {
 			t.Error(err)
 		}
 	}
-	checkEvent := func(event map[string]any) {
-		t.Helper()
-		check("", event)
-		for _, part := range []string{"attempt", "result"} {
-			text, _ := event[part].(string)
-			value, err := jsonschema.UnmarshalJSON(strings.NewReader(text))
-			if err != nil {
-				t.Fatal(err)
-			}
-			check("#/$defs/"+part, value)
+	check("", event)
+	for _, part := range []string{"attempt", "result"} {
+		text, _ := event[part].(string)
+		value, err := jsonschema.UnmarshalJSON(strings.NewReader(text))
+		if err != nil {
+			t.Fatal(err)
 		}
+		check("#/$defs/"+part, value)
 	}
-	raw, err := os.ReadFile(contract + "examples/settled.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var example map[string]any
-	if err := json.Unmarshal(raw, &example); err != nil {
-		t.Fatal(err)
-	}
-	checkEvent(example)
-
-	r := connect(t, time.Minute)
-	limited := scopes()
-	attempt := priced(limited, 1, 60)
-	attempt.Attempt.Alias, attempt.Attempt.DeploymentID, attempt.Attempt.PriceVersion, attempt.Attempt.PolicyVersion = "chat", "d_1", 1, 1
-	r.finish(t, attempt, 1, 60)
-	checkEvent(r.events(t, limited[0].ID)[0])
 }
 
 // More use than estimated puts the bucket below zero, and it refills from there.
@@ -602,7 +790,7 @@ func TestWithoutRedis(t *testing.T) {
 	}
 	address := "redis://" + closed.Addr().String()
 	_ = closed.Close()
-	r, err := Connect(address, true, nil, time.Minute)
+	r, err := Connect(address, Options{Insecure: true, Lease: time.Minute})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -618,7 +806,7 @@ func TestASilentRedisLeavesTheOutcomeOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = silent.Close() }()
-	r, err := Connect("redis://"+silent.Addr().String(), true, nil, time.Minute)
+	r, err := Connect("redis://"+silent.Addr().String(), Options{Insecure: true, Lease: time.Minute})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -664,7 +852,7 @@ func TestALostAnswerIsNotAskedAgain(t *testing.T) {
 			}()
 		}
 	}()
-	r, err := Connect("redis://"+server.Addr().String(), true, nil, time.Minute)
+	r, err := Connect("redis://"+server.Addr().String(), Options{Insecure: true, Lease: time.Minute})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -691,14 +879,14 @@ func TestConnectRefusesUnsafeAddresses(t *testing.T) {
 		"redis://redis:6379": false, "http://redis:6379": true, "redis:6379": true, "": true,
 		"rediss://:canary-password@redis:6379": false, "rediss://redis:6379?db=x": false, "rediss://redis:6379/1": false,
 	} {
-		_, err := Connect(address, insecure, nil, time.Minute)
+		_, err := Connect(address, Options{Insecure: insecure, Lease: time.Minute})
 		if err == nil {
 			t.Errorf("%q was accepted", address)
 		} else if strings.Contains(err.Error(), "canary") {
 			t.Errorf("the error quotes a password: %v", err)
 		}
 	}
-	if _, err := Connect("rediss://redis:6379", false, nil, time.Minute); err != nil {
+	if _, err := Connect("rediss://redis:6379", Options{Lease: time.Minute}); err != nil {
 		t.Error(err)
 	}
 }

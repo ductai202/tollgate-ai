@@ -1,8 +1,11 @@
 -- Checks every limit, then changes every counter. A refused request changes none.
--- KEYS: the reservation, its closed mark, the list of reservations by their end, then for each
--- scope: revoked, inflight, rate, tokens, budget (without its month).
+-- KEYS: the reservation, its closed mark, the list of reservations by their end, the
+-- mark of rebuilt counters, the stream of usage events, then for each scope: revoked,
+-- inflight, rate, tokens, budget (without its month).
 -- ARGV: the name of the attempt, estimated tokens, estimated cost, lease in ms, the
--- attempt as JSON, then for each scope: concurrency, requests per minute, burst,
+-- attempt as JSON, 1 if the counters must be marked, the most events that may wait
+-- (-1 is no limit),
+-- then for each scope: concurrency, requests per minute, burst,
 -- tokens per minute, budget. -1 is no limit.
 -- Returns the reason of a refusal, or "", and the ms until a retry can help. -1 is never.
 --
@@ -31,8 +34,8 @@ local function save(key, value, rate, size)
 end
 
 local scopes = {}
-for i = 1, (#KEYS - 3) / 5 do
-  local k, a = 3 + (i - 1) * 5, 5 + (i - 1) * 5
+for i = 1, (#KEYS - 5) / 5 do
+  local k, a = 5 + (i - 1) * 5, 7 + (i - 1) * 5
   scopes[i] = {
     revoked = KEYS[k + 1], inflight = KEYS[k + 2], rate = KEYS[k + 3], tokens = KEYS[k + 4], spending = KEYS[k + 5] .. ':' .. month,
     concurrency = tonumber(ARGV[a + 1]), rpm = tonumber(ARGV[a + 2]), burst = tonumber(ARGV[a + 3]), tpm = tonumber(ARGV[a + 4]),
@@ -43,6 +46,11 @@ end
 for _, s in ipairs(scopes) do
   if redis.call('EXISTS', s.revoked) == 1 then return { 'revoked', -1 } end
 end
+-- Without the mark, Redis has lost its data, and a missing counter does not mean zero.
+if ARGV[6] == '1' and redis.call('EXISTS', KEYS[4]) == 0 then return { 'not_rebuilt', 1000 } end
+-- Redis must not fill up with events that nobody stores.
+local most = tonumber(ARGV[7])
+if most >= 0 and redis.call('XLEN', KEYS[5]) >= most then return { 'backlog', 1000 } end
 for _, s in ipairs(scopes) do
   if s.concurrency >= 0 then
     redis.call('ZREMRANGEBYSCORE', s.inflight, '-inf', now)

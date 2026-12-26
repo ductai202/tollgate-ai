@@ -106,19 +106,43 @@ The ledger has no foreign keys to tenants or keys: what was spent must be stored
 
 ## 5c: when things break
 
-- **Gateway killed.** Its reservation passes its end time. The sweeper closes it as uncertain, at the full amount.
-- **A close arrives after the sweep.** Redis remembers closed attempts for 24 hours, so it becomes an adjustment (FS-20).
-- **Redis empty.** The `hydrated` marker is missing, so nobody is admitted. The control plane first stores all waiting events, then writes the sums of the ledger to Redis, and last the marker, in one script. The script refuses if a new event arrived in between.
-- **Redis lost only the last writes.** The same comparison runs regularly and repairs the counters from the ledger (FS-16).
-- **PostgreSQL down.** Events wait in the stream. At a hard cap, admission stops, so no accounting is lost (FS-19).
-- **Money held for an unknown outcome** stays held until a platform administrator corrects it, with a reason **(developer)**.
+| What happens | What the system does |
+| --- | --- |
+| A gateway is killed | Its attempts pass their end. Any gateway sweeps them, and charges the estimate as `uncertain_hold` with the outcome `gateway_lost` (FS-13) |
+| The gateway was only slow, and closes after the sweep | The difference is written as an `adjustment` (FS-20) |
+| Redis is empty | Nobody is admitted until the control plane has rebuilt the counters from the ledger (FS-15) |
+| Redis lost its last writes | The regular comparison repairs the counters (FS-16) |
+| PostgreSQL is down | Events wait in the stream. At 100,000 of them, admission stops (FS-19) |
+| An outcome stays unknown | The estimate stays charged until a platform administrator corrects it, with a reason **(developer)** |
+
+### Comparing Redis with the ledger
+
+`spent` of a scope must always be the sum of its ledger entries, plus the events that still wait in the stream. The recorder makes it so every minute, and at once when the mark `hydrated` is missing.
+
+1. Read how many events were ever deleted from the stream (`entries-added` minus the length). This is the fence.
+2. Record a batch as usual. If the batch was full, more events wait, so go on recording and compare later.
+3. Otherwise everything up to the last event of the batch is now in the ledger. In the same transaction, sum the ledger for the current month, by tenant, project, and key. If the mark is missing, also read the revocations of the last 24 hours.
+4. Run one script. It checks the fence, writes the markers of revoked keys, writes the sums as `spent`, adds the cost of every event that arrived after that last one, and sets `hydrated`. A counter that has such an event but no sum yet starts from zero, because `close.lua` has already counted the event.
+5. Commit. Then delete the batch from the stream, as usual.
+
+The script runs before the commit, because it needs two locks: that of the recorder, so nobody else adds waiting events to the ledger, and that of the relay, so no newer change of a marker is undone. If the commit fails, the counters are still right, because the batch is still in the stream.
+
+New events may arrive at any time: before the script, they are in the stream and are added, and after it, `close.lua` adds them to the counter. If another recorder deleted events between steps 1 and 4, the fence has moved. The script then changes nothing, and the next round tries again. It also changes nothing if `hydrated` was there in step 1 and is gone, because then the markers are gone too.
+
+`reserved` is not touched. After a loss, open attempts are forgotten with the rest, and are charged when their gateway closes them.
+
+The markers come back together with `hydrated`, and not a moment later. A gateway can have an old snapshot that still contains a revoked key, for example if the control plane was away as well.
+
+### Correcting by hand
+
+`POST /admin/v1/tenants/{tenant}/usage/corrections` takes a request ID, an attempt number, the right cost, and a reason. It adds an `adjustment` with the difference and the basis `reconciled`, and an audit event. The same cost again confirms the estimate, and takes the attempt off the list. The next comparison brings the counter up to date, within about a minute. For a day after a sweep, an attempt cannot be corrected by hand, because its gateway may still come back with the real cost. `GET /admin/v1/tenants/{tenant}/usage/uncertain` lists the attempts that wait for a correction.
 
 ## Changes to the approved design
 
 1. **No `reservations` table in PostgreSQL.** Open reservations live in Redis, and closed attempts in the ledger. A table would only repeat what the event says.
 2. **`limits` has nullable values.** "No limit" and "zero" are different.
 
-## Upgrading from 5a
+## Upgrading from an earlier part
 
 A gateway of 5a refuses a snapshot that contains a budget, because it cannot enforce it. A gateway of 5b blocks every tenant without one. So the order matters:
 
@@ -126,14 +150,25 @@ A gateway of 5a refuses a snapshot that contains a budget, because it cannot enf
 2. Set the monthly budget of every tenant. From now on, old gateways keep their last snapshot, for at most 15 minutes.
 3. Replace all gateways within these 15 minutes.
 
+Between 5b and 5c, replace the control plane first too. A 5c gateway admits nobody until the control plane has set `hydrated`, and an older control plane cannot read the events of the sweeper.
+
 ## Known limits
 
-- Between 5a and 5c there is no protection against an emptied Redis: rates start again from full, and in 5b, budgets from zero.
-- An emptied Redis also forgets revocation markers. The snapshot is then the only protection, which takes a few seconds, or up to 15 minutes if a gateway cannot reach the control plane.
+- The comparison reads all entries of the month, every minute. A million took 0.5 to 0.7 seconds. While it runs, new events wait in Redis. After 5 minutes it gives up, and if Redis was emptied, admission then stays closed. No index or partition helps it yet. Phase 7 measures how large the ledger may become.
+- Redis answers nobody else while the script of the comparison runs. With 10,000 counters that was about 50 ms, once a minute. More tenants and keys take longer.
+- The comparison repairs only counters that have an entry in the ledger this month, or a waiting event. If the only event of a new key was refused, its counter stays too high until the month ends.
+- After a correction by hand, the log also says that counters did not match. So look for a correction first.
+- The 24 hours of a lost attempt count from its entry in the ledger. If the event of a late gateway waits longer than that, a correction by hand and the late difference can both count.
+- If Redis loses its data after a sweep, a gateway that comes back sends a second charge. It goes to `usage_rejects`, and the estimate stays until someone corrects it.
+
+- An emptied Redis also forgets rates and leases, so these start again from full, and it forgets the cost of the attempts that are open. If a gateway dies as well, these attempts are never charged.
+- A gateway with a policy file and Redis has no control plane. So it writes no usage events, and has no ledger. An emptied Redis then starts from zero, because nobody can rebuild the counters.
+- If Redis loses only its last writes, for example in a failover, `hydrated` is still there, so lost revocation markers do not come back. Such a key stops with the next snapshot.
+- A reservation that cannot be read is moved to `reservations:unreadable`, with an error in the log. Its cost stays reserved until the month ends. Only a defect or a change by hand can cause this.
 - A crashed gateway holds its concurrency leases for up to 11 minutes. The same happens when Redis is away for more than a minute after a request ends.
 - Changing a limit does not empty the buckets. A larger bucket fills up at the new rate. Requests that started under the old limit give no tokens back to the new one, which evens out within a minute.
 - During the overlap of a rotation, the old and the new key each have the key's full limits. A monthly budget starts from zero with each rotation, because the new key has a new ID. Those of the project and tenant still hold, so set a budget there if it must not be passed.
 - `GET /v1/models` checks the key against the snapshot only. So a revoked key can still read the names of its models for some seconds, but it cannot call one.
-- In an outage of Redis, each gateway keeps at most 1,000 finished requests that wait to be closed. The rest keep their lease until it ends, and their cost stays reserved until the end of the month. They have no entry in the ledger. The same is true for the open requests of a crashed gateway. The sweeper of 5c closes both.
+- In an outage of Redis, each gateway keeps at most 1,000 finished requests that wait to be closed. The rest are swept like those of a crashed gateway, so they are charged at their full estimate.
 - Estimates can be too low for some text. The bucket then goes below zero, and a budget can be passed by that error. ADR-0012 has the measurement.
 - Redis must be one primary. The scripts use keys that Redis Cluster would spread over several servers.
