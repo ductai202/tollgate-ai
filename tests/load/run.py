@@ -1,11 +1,11 @@
 """Measures the quality targets with k6, and writes every run to docs/benchmarks/data.
 
-Usage: python tests/load/run.py [--quick] [name ...]. Without names, all tests run, in about 100 minutes.
+Usage: python tests/load/run.py [--quick] [name ...]. Without names, all tests run, in about 90 minutes.
 Needs Docker with 8 CPUs, and Python. Stop other containers first: they take time from what is measured.
 --quick makes everything short, to try the scripts. Its numbers go to a temporary folder and mean nothing.
 """
 
-import collections, contextlib, json, pathlib, platform, socket, statistics, subprocess, sys, tempfile, threading, time, urllib.request
+import collections, concurrent.futures, contextlib, json, pathlib, platform, statistics, subprocess, sys, tempfile, threading, time, urllib.request
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "e2e"))
 from faults import redis  # noqa: E402
@@ -40,6 +40,8 @@ def watched(into):
         while not stop.is_set():
             for line in docker("stats", "--no-stream", "--format", "{{json .}}").splitlines():
                 row = json.loads(line)
+                if row["CPUPerc"] == "--":  # it starts or stops just now
+                    continue
                 used = seen.setdefault(row["Name"].removeprefix("tollgate-full-").removesuffix("-1"), {"cpu": [], "memory": []})
                 used["cpu"].append(float(row["CPUPerc"].rstrip("%")))
                 used["memory"].append(number(row["MemUsage"].split(" / ")[0]))
@@ -71,7 +73,8 @@ def ops(path):
 
 
 def heap():
-    """Bytes of live objects in the gateway, after a garbage collection."""
+    """Bytes of live objects in the gateway. Pools let go of their objects only at the second garbage collection."""
+    ops("/debug/pprof/heap?gc=1")
     text = ops("/debug/pprof/heap?gc=1&debug=1").decode()
     return int(next(line.split("=")[1] for line in text.splitlines() if line.startswith("# HeapAlloc")))
 
@@ -158,7 +161,14 @@ class Bench:
         """The provider alone comes first. It shows how much k6 and the provider can do."""
         self.warm()
         alone = {"target": "provider", "run": 1, "steps": self.steps([PROVIDER], "fake-1", "none", self.RATES[1:])}
-        return [alone] + [{"target": "gateway", "run": run + 1, "steps": self.steps([GATEWAY], "chat", self.key, self.RATES)} for run in range(RUNS)]
+        runs = [alone] + [{"target": "gateway", "run": run + 1, "steps": self.steps([GATEWAY], "chat", self.key, self.RATES)} for run in range(RUNS)]
+        time.sleep(10)
+        with concurrent.futures.ThreadPoolExecutor() as pool:  # where does the time go?  go tool pprof -top cpu-profile.pb.gz
+            load = pool.submit(k6, [GATEWAY], "chat", self.key, 25, watch=False, MODE="rate", RATE=1000)
+            time.sleep(1 if QUICK else 5)
+            (OUT / "cpu-profile.pb.gz").write_bytes(ops(f"/debug/pprof/profile?seconds={2 if QUICK else 15}"))
+            load.result()
+        return runs
 
     def streams(self):
         script = 'fake:{"text":"%s","chunk_runes":4,"chunk_delay_ms":100}' % ("word" * 100)  # 10 seconds
@@ -172,43 +182,23 @@ class Bench:
         return runs
 
     def slow_clients(self):
-        """Clients that read 200 bytes a second of a long answer. What does each of them cost?"""
-        script = 'fake:{"text":"%s","repeat":4000}' % ("x" * 1000)
-        body = json.dumps({"model": "chat", "stream": True, "messages": [{"role": "user", "content": script}]}).encode()
-        head = f"POST /v1/chat/completions HTTP/1.1\r\nHost: load\r\nAuthorization: Bearer {self.key}\r\nContent-Type: application/json\r\nContent-Length: {len(body)}\r\n\r\n".encode()
+        """Clients that read a long answer slowly. What does each of them cost, and which are cut?"""
         runs = []
-        for count in ((50,) if QUICK else (100, 300, 600)):
-            before, result = heap(), {"clients": count}
-            clients = []
-            with watched(result):
-                for _ in range(count):
-                    client = socket.socket()
-                    client.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
-                    client.connect(("127.0.0.1", 18080))
-                    client.sendall(head + body)
-                    client.settimeout(5)
-                    clients.append(client)
-                ended, samples = 0, []
-                for second in range(5 if QUICK else 60):
-                    started = time.time()
-                    for client in list(clients):
-                        try:
-                            data = client.recv(200)
-                        except OSError:
-                            data = b""
-                        if not data:
-                            ended += 1
-                            clients.remove(client)
-                            client.close()
-                    if second % 10 == 4:
-                        samples.append(heap())
-                    time.sleep(max(0, 1 - (time.time() - started)))
-            for client in clients:
-                client.close()
+        seconds = 10 if QUICK else 60
+        for count, speed in ((100, 200),) if QUICK else ((100, 200), (100, 2_000), (100, 20_000), (300, 20_000), (600, 20_000)):
+            before, samples, result = heap(), [], {"clients": count, "bytes_per_second": speed}
+            with watched(result), concurrent.futures.ThreadPoolExecutor() as pool:
+                clients = pool.submit(docker, "run", "--rm", "--name", "tollgate-slow", "--network", "tollgate-full_default", "--cpuset-cpus", "5,6",
+                                      "-v", f"{ROOT / 'tests/load'}:/load:ro", "-e", f"KEY={self.key}", "-e", f"CLIENTS={count}", "-e", f"SECONDS={seconds}",
+                                      "-e", f"SPEED={speed}", "python:3.12-slim", "python", "/load/slow.py")
+                while not clients.done():
+                    samples.append(heap())
+                    time.sleep(5)
+                result |= json.loads(clients.result().splitlines()[-1])
             time.sleep(5)
-            result |= {"heap_before": before, "heap_during": samples, "heap_after": heap(), "ended_early": ended, "heap_per_client_kib": round((max(samples) - before) / count / 1024, 1)}
+            result |= {"heap_before": before, "heap_during": samples, "heap_after": heap(), "heap_per_client_kib": round((max(samples) - before) / count / 1024, 1)}
             runs.append(result)
-            show(result)
+            show({k: v for k, v in result.items() if k != "containers"}, result["containers"]["gateway"])
         return runs
 
     def provider_faults(self):
@@ -235,8 +225,8 @@ class Bench:
     def outage(self):
         """100 requests are running when the first deployment begins to fail. Each may be repeated safely."""
         runs = []
+        key = self.route("routed", {"upstream_model": 'fake:{"status":503,"first_delay_ms":2000}'}, {})
         for run in range(RUNS):
-            key = self.route("routed", {"upstream_model": 'fake:{"status":503,"first_delay_ms":2000}'}, {})
             self.restart("gateway")
             before = self.provider_calls()
             result = k6([GATEWAY], "routed", key, 1, MODE="rate", RATE=100, VUS=200)
