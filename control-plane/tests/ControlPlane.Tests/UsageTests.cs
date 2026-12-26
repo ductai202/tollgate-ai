@@ -19,6 +19,7 @@ public sealed class UsageTests(PostgresServer server, RoutingDatabase database) 
     {
         redis = await ConnectionMultiplexer.ConnectAsync(RedisConnection + ",allowAdmin=true");
         await redis.GetDatabase().ExecuteAsync("FLUSHDB"); // also the counters, which these tests do not keep
+        await redis.GetDatabase().StringSetAsync("hydrated", 1); // so this is not a loss of data, which BudgetCounterTests are about
     }
 
     public ValueTask DisposeAsync() => redis.DisposeAsync();

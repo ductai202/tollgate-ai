@@ -106,7 +106,7 @@ def scenario(compose, private):
     print(f"ok   {before} series, and a client could not add one")
 
     rules = [r for g in get(PROMETHEUS + "/api/v1/rules")["data"]["groups"] for r in g["rules"]]
-    assert sum(r["type"] == "alerting" for r in rules) == 9 and all(r["health"] == "ok" for r in rules), rules
+    assert sum(r["type"] == "alerting" for r in rules) == 10 and all(r["health"] == "ok" for r in rules), rules
     print("ok   Prometheus runs all alert rules")
     print("ok   every query of the dashboard is valid. No data yet in:", ", ".join(dashboard()) or "none")
     wait("Grafana shows the dashboard", lambda: call("GET", GRAFANA + "/api/search?query=Tollgate")[2], 60)
@@ -120,7 +120,7 @@ def scenario(compose, private):
     }) for name in ("tollgate-gateway", "tollgate-control-plane")])
     labels = json.dumps(get(PROMETHEUS + "/api/v1/series", **{"match[]": '{__name__=~".+"}'}))
     secret = key.rsplit("_", 1)[1]
-    private += [secret, hashlib.sha256(secret.encode()).hexdigest(), "eyJ", CANARY, "scripted provider detail"]
+    private += [secret, hashlib.sha256(secret.encode()).hexdigest(), "eyJ", CANARY, "scripted provider detail", "Username="]
     everything = {"logs": compose("logs", "--no-color", capture=True), "traces": traces, "metrics": labels}
     for place, text in everything.items():
         assert not [value for value in private if value in text], f"something private is in the {place}"

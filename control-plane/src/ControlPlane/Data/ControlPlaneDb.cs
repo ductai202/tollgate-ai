@@ -265,3 +265,11 @@ public sealed class ControlPlaneDb(DbContextOptions<ControlPlaneDb> options) : D
         }
     }
 }
+
+/// <summary>How every part of the control plane connects.</summary>
+public static class Connection
+{
+    /// <summary>Without a name, the metrics of Npgsql would show the address, the database, and the user.</summary>
+    public static DbContextOptionsBuilder UseTollgate(this DbContextOptionsBuilder options, string? connection) =>
+        options.UseNpgsql(connection, npgsql => npgsql.ConfigureDataSource(static source => source.Name = "tollgate-db"));
+}

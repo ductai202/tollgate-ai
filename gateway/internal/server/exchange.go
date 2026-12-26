@@ -58,7 +58,11 @@ type exchange struct {
 func (s *Server) handle(name string, next func(*exchange)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		started := time.Now()
-		ctx := s.traces.Extract(r.Context(), propagation.HeaderCarrier(r.Header))
+		ctx := r.Context()
+		if caller := trace.SpanContextFromContext(s.traces.Extract(ctx, propagation.HeaderCarrier(r.Header))); caller.IsValid() {
+			// The trace state is free text, so it does not come along.
+			ctx = trace.ContextWithRemoteSpanContext(ctx, caller.WithTraceState(trace.TraceState{}))
+		}
 		ctx, span := s.tracer.Start(ctx, name, trace.WithSpanKind(trace.SpanKindServer))
 		ex := &exchange{
 			server: s, w: w, r: r.WithContext(ctx), span: span,
@@ -150,12 +154,13 @@ func spanAttribute(a slog.Attr) attribute.KeyValue {
 
 // traceParent lets the ledger continue the trace. It is empty if the trace is not kept.
 func (ex *exchange) traceParent() string {
-	if !ex.span.SpanContext().IsSampled() {
+	span := ex.span.SpanContext()
+	if !span.IsSampled() {
 		return ""
 	}
-	carrier := propagation.MapCarrier{}
-	propagation.TraceContext{}.Inject(ex.r.Context(), carrier)
-	return carrier["traceparent"]
+	// Written here, because the library would add other flags of the client. The
+	// contract of the usage event does not allow them.
+	return "00-" + span.TraceID().String() + "-" + span.SpanID().String() + "-01"
 }
 
 func (ex *exchange) authenticate() (*policy.Key, *api.Error) {

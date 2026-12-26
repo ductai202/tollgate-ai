@@ -1,5 +1,9 @@
 # The limits are first values, which the load tests of Phase 7c give a basis.
-# The windows expect an export interval of 60 seconds or less.
+# The windows expect an export interval of 20 seconds or less. The default is 15.
+#
+# Pushed series stay visible for 5 minutes after their process stops. So a rule about
+# a state asks only for the last minute, with last_over_time. Otherwise it would go on
+# after a restart that solved the problem.
 groups:
   - name: tollgate-recording
     rules:
@@ -9,19 +13,29 @@ groups:
 
       # 1 for half a minute after the repair of a budget counter, unless a correction
       # by hand was made in the 10 minutes before it. A counter that has just
-      # appeared has no increase yet, so a new series counts too.
+      # appeared has no increase yet, so a new series counts too, but not one that
+      # comes back after a gap with its old value. It looks 30 seconds back, because
+      # another control plane can send the correction a little later.
       - record: tollgate:budget_repairs_unexplained
         expr: |
           (
             group(
-                 (tollgate_budget_repaired_total > tollgate_budget_repaired_total offset 30s)
-              or (tollgate_budget_repaired_total > 0 unless tollgate_budget_repaired_total offset 30s)
+                 (tollgate_budget_repaired_total offset 30s > last_over_time(tollgate_budget_repaired_total[1h] offset 1m))
+              or (tollgate_budget_repaired_total offset 30s > 0 unless last_over_time(tollgate_budget_repaired_total[1h] offset 1m))
             )
           )
           unless on ()
           (
-                 (increase(tollgate_corrections_total[10m]) > 0)
-              or (tollgate_corrections_total > 0 unless tollgate_corrections_total offset 10m)
+                 (increase(tollgate_corrections_total[11m]) > 0)
+              or (tollgate_corrections_total > 0 unless tollgate_corrections_total offset 11m)
+          )
+
+      # The same for the loss of all counters. No correction explains that.
+      - record: tollgate:budget_losses
+        expr: |
+          group(
+               (tollgate_budget_lost_total > last_over_time(tollgate_budget_lost_total[1h] offset 30s))
+            or (tollgate_budget_lost_total > 0 unless last_over_time(tollgate_budget_lost_total[1h] offset 30s))
           )
 
   - name: tollgate
@@ -50,9 +64,15 @@ groups:
           summary: The gateway adds more than 50 ms to the slowest 1 percent of requests.
           runbook: docs/runbooks/gateway-overhead.md
 
-      # Probing counts as open: a circuit that fails its probes never closed.
+      # Probing counts as open: a circuit that fails its probes never closed. But a
+      # circuit that nobody uses stays probing too, so calls must still fail. Between
+      # two probes are at most about 2.5 minutes. The very first failures of a
+      # deployment have no increase yet, so then the alert is one probe later.
       - alert: CircuitOpen
-        expr: max by (deployment) (tollgate_circuit_state) > 0
+        expr: |
+          max by (deployment) (last_over_time(tollgate_circuit_state[1m])) > 0
+          and on (deployment)
+          sum by (deployment) (increase(tollgate_provider_calls_total{outcome!~"completed|client_cancelled"}[4m])) > 0
         for: 5m
         labels: { severity: ticket }
         annotations:
@@ -72,21 +92,21 @@ groups:
           runbook: docs/runbooks/admission-unavailable.md
 
       - alert: PolicyOld
-        expr: max(tollgate_policy_age_seconds) > 300
+        expr: max(last_over_time(tollgate_policy_age_seconds[1m])) > 300
         labels: { severity: page }
         annotations:
           summary: A gateway has a policy older than 5 minutes. At 15 minutes it refuses everything.
           runbook: docs/runbooks/policy-old.md
 
       - alert: UsageWaiting
-        expr: max(tollgate_usage_waiting) > 10000 or max(tollgate_usage_waiting_age_seconds) > 300
+        expr: max(last_over_time(tollgate_usage_waiting[1m])) > 10000 or max(last_over_time(tollgate_usage_waiting_age_seconds[1m])) > 300
         labels: { severity: page }
         annotations:
           summary: Usage is not reaching the ledger. At 100,000 waiting events admission stops.
           runbook: docs/runbooks/usage-waiting.md
 
       - alert: RevocationWaiting
-        expr: max(tollgate_revocations_waiting_age_seconds) > 30
+        expr: max(last_over_time(tollgate_revocations_waiting_age_seconds[1m])) > 30
         labels: { severity: page }
         annotations:
           summary: A revocation is older than 30 seconds, so a revoked key may still work.
@@ -99,8 +119,14 @@ groups:
           summary: A budget counter was repaired without a correction by hand. Redis probably lost data.
           runbook: docs/runbooks/budget-counters-repaired.md
 
-      # Pushed series stay visible for 5 minutes after their process stops, so this
-      # looks only at the last 2 minutes. The control plane is known by a metric of
+      - alert: RedisDataLost
+        expr: max_over_time(tollgate:budget_losses[10m]) > 0
+        labels: { severity: ticket }
+        annotations:
+          summary: Redis had lost its data. Requests were refused until the counters were back.
+          runbook: docs/runbooks/budget-counters-repaired.md
+
+      # This looks at the last 2 minutes. The control plane is known by a metric of
       # .NET, because its own gauges are silent while it cannot ask Redis.
       - alert: TelemetryMissing
         expr: |

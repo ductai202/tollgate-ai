@@ -49,6 +49,8 @@ Both services use OpenTelemetry and send their data over OTLP. Prometheus receiv
 | Age of the policy | none | How long until it expires? |
 | Memory, garbage collection, goroutines | from the OpenTelemetry library | Is something leaking? |
 
+**Request duration** goes until the reservation is closed. That is after the client has its answer, so with a slow Redis it is longer than what the client sees.
+
 **Overhead** is the time from the start of a request until its answer is written, without the time spent in provider calls and in waits between attempts. It includes authentication, routing, and Redis. For a stream it ends at the first output, because later the gateway mostly waits for the provider.
 
 ### Metrics of the control plane
@@ -57,7 +59,7 @@ Both services use OpenTelemetry and send their data over OTLP. Prometheus receiv
 | --- | --- |
 | Usage events that wait, and the age of the oldest | Does the ledger fall behind? |
 | Events recorded, and events refused | Is a charge missing? |
-| Budget counters that were repaired | Did Redis lose data? |
+| Budget counters that were repaired, and times that all were lost | Did Redis lose a part of its data, or everything? |
 | Revocations that wait, and the age of the oldest | Does a revoked key still work? |
 | HTTP, database, and .NET runtime | Built into .NET and Npgsql, only switched on |
 
@@ -75,15 +77,16 @@ By default a deployment keeps 10% of the traces, chosen by trace ID, set with th
 | --- | --- | --- |
 | Gateway errors | More than 2% of requests fail through our fault, for 5 minutes | Clients see it |
 | Overhead | p99 above 50 ms for 10 minutes | Something is overloaded |
-| Circuit open | Longer than 5 minutes, probes included | Traffic runs on the fallback |
+| Circuit open | Longer than 5 minutes, probes included, while calls still fail | Traffic runs on the fallback |
 | No admission | Redis cannot be asked for 1 minute | Nobody is served |
 | Policy is old | Older than 5 minutes | Everything stops at 15 minutes |
 | Usage waits | More than 10,000 events, or 5 minutes old | Admission stops at 100,000 |
 | Revocation waits | Older than 30 seconds | A revoked key may still work |
 | Counters repaired | At any time without a correction by hand | Redis probably lost data |
+| Redis lost everything | At any time | Nobody was served until the counters were back |
 | Telemetry missing | Fewer gateways report than expected | We are blind |
 
-The limits are first values. 7c gives them a basis.
+The alerts look at the last minute of a state, so a restart that solved the problem also ends the alert. The runbooks come with 7b. The limits are first values. 7c gives them a basis.
 
 ## 7b: faults
 
@@ -155,7 +158,7 @@ Everything runs on the developer's laptop **(developer)**: 8 CPUs and 7.6 GB for
 
 ## Upgrade
 
-**Replace the control plane first.** An old one refuses a usage event with an unknown field. It would put the event into `usage_rejects`, and the cost would be missing from the ledger. To go back, replace the gateways first.
+**Replace the control plane first.** An old one refuses a usage event with an unknown field. It would put the event into `usage_rejects`, and the cost would be missing from the ledger. To go back, replace the gateways first, and wait until `tollgate.usage.waiting` is 0.
 
 ## Known limits
 

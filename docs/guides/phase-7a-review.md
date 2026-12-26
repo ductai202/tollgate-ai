@@ -1,6 +1,6 @@
 # Phase 7a Review Guide
 
-Both services now send metrics and traces, and there is a dashboard with nine alerts. The [design](../architecture/observability-and-load.md#7a-telemetry) has the lists, and [ADR-0016](../adr/0016-telemetry.md) the reasons.
+Both services now send metrics and traces, and there is a dashboard with ten alerts. The [design](../architecture/observability-and-load.md#7a-telemetry) has the lists, and [ADR-0016](../adr/0016-telemetry.md) the reasons.
 
 ## Workflow
 
@@ -43,6 +43,7 @@ Then open Grafana at <http://127.0.0.1:13000>. Take a `trace_id` from `docker lo
 - A client asks for a new model name in each request. How many series does that create?
 - Prometheus is down for an hour. What does a client notice? What is lost?
 - An old control plane reads an event with `trace_parent`. What happens, and why must the control plane be replaced first?
+- Redis loses everything, or only its last second of writes. Which metric and which alert shows each case?
 - A client sends a `traceparent` with the flag "keep this trace". Is it kept?
 
 What was tested is in the [Phase 7a evidence](../evidence/phase-7a.md).

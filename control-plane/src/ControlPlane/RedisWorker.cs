@@ -15,8 +15,8 @@ public abstract class RedisWorker(IConfiguration configuration) : BackgroundServ
     private static readonly TimeSpan Pause = TimeSpan.FromMilliseconds(500), LogPause = TimeSpan.FromMinutes(1);
 
     // Without the application's logger, because EF Core would log every failed attempt, twice a second.
-    private readonly DbContextOptions<ControlPlaneDb> database = new DbContextOptionsBuilder<ControlPlaneDb>()
-        .UseNpgsql(configuration.GetConnectionString("ControlPlane")).Options;
+    private readonly DbContextOptions<ControlPlaneDb> database = (DbContextOptions<ControlPlaneDb>)new DbContextOptionsBuilder<ControlPlaneDb>()
+        .UseTollgate(configuration.GetConnectionString("ControlPlane")).Options;
 
     /// <summary>After a full batch the next one follows at once.</summary>
     protected abstract int BatchSize { get; }

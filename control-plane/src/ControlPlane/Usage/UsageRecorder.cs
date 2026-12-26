@@ -85,6 +85,9 @@ public sealed partial class UsageRecorder(IConfiguration configuration, ILogger<
                 rejects.Add(new(source, reason));
             }
         }
+        // Without the mark Redis is empty. That is a loss only if there was something before. At the first start there was not.
+        var month = state.Month;
+        var lost = !state.Marked && await db.UsageEntries.IgnoreQueryFilters().AnyAsync(e => e.Month == month, cancel);
         var added = await AddAsync(db, transaction, events, rejects, cancel);
         var conflicts = added.Count < events.Count ? await FindConflictsAsync(db, events, cancel) : [];
         // The amount of a second charge must not get lost, even if it does not count.
@@ -107,6 +110,10 @@ public sealed partial class UsageRecorder(IConfiguration configuration, ILogger<
             wrong = await BudgetCounters.ReplaceAsync(redis, state, batch.LastOrDefault().Id, markers, sums);
             compared = wrong is null ? compared : Stopwatch.GetTimestamp();
             telemetry.Repaired(wrong ?? 0); // Redis is changed already, whatever happens to the commit
+            if (lost && wrong is not null)
+            {
+                telemetry.Lost();
+            }
         }
         await transaction.CommitAsync(cancel);
         telemetry.Recorded(added.Count);
@@ -120,6 +127,10 @@ public sealed partial class UsageRecorder(IConfiguration configuration, ILogger<
         foreach (var (_, entry, _) in conflicts.Where(c => logged.Add(c.Source.Id.ToString())))
         {
             LogConflict(log, entry.RequestId);
+        }
+        if (lost && wrong is not null)
+        {
+            LogLost(log);
         }
         if (wrong is > 0)
         {
@@ -220,6 +231,9 @@ public sealed partial class UsageRecorder(IConfiguration configuration, ILogger<
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "{Count} budget counters did not match the ledger, and were repaired. This is normal after a correction by hand. Otherwise Redis lost data")]
     private static partial void LogWrongCounters(ILogger logger, int count);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Redis had lost its data. The budget counters are back, from the ledger. Requests were refused until now")]
+    private static partial void LogLost(ILogger logger);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "The usage event {StreamId} is not valid, and is now in usage_rejects")]
     private static partial void LogRejected(ILogger logger, string streamId);

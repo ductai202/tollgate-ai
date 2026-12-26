@@ -319,7 +319,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "count(max by (deployment) (tollgate_circuit_state{deployment=~\"$deployment\"}) > 0) or (0 * count(tollgate_circuit_state{deployment=~\"$deployment\"}))",
+          "expr": "count(max by (deployment) (last_over_time(tollgate_circuit_state{deployment=~\"$deployment\"}[1m])) > 0) or (0 * count(tollgate_circuit_state{deployment=~\"$deployment\"}))",
           "legendFormat": "",
           "instant": true,
           "range": false
@@ -383,7 +383,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max(tollgate_policy_age_seconds)",
+          "expr": "max(last_over_time(tollgate_policy_age_seconds[1m]))",
           "legendFormat": "",
           "instant": true,
           "range": false
@@ -447,7 +447,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max(tollgate_usage_waiting)",
+          "expr": "max(last_over_time(tollgate_usage_waiting[1m]))",
           "legendFormat": "",
           "instant": true,
           "range": false
@@ -2163,8 +2163,8 @@
     {
       "id": 33,
       "type": "timeseries",
-      "title": "Budget counters repaired",
-      "description": "Repairs and corrections by hand in this period.",
+      "title": "Budget counters repaired or lost",
+      "description": "Repairs, losses of all counters, and corrections by hand in this period.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -2225,6 +2225,17 @@
           },
           "expr": "sum(increase(tollgate_corrections_total[$__rate_interval]))",
           "legendFormat": "corrections by hand",
+          "instant": false,
+          "range": true
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(increase(tollgate_budget_lost_total[$__rate_interval]))",
+          "legendFormat": "all lost",
           "instant": false,
           "range": true
         }

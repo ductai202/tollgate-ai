@@ -2,18 +2,21 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"regexp"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
 	"github.com/ductai202/tollgate-ai/gateway/internal/admission"
+	"github.com/ductai202/tollgate-ai/gateway/internal/fakeprovider"
 )
 
 // point is one series: a number, or how many values a histogram has and their sum.
@@ -211,6 +214,78 @@ func TestAPauseBeforeARetryIsNotOverhead(t *testing.T) {
 	}
 }
 
+// The time of a call that failed is not ours either, nor the silence that is filled with keep-alives.
+func TestAFailedOrSilentProviderIsNotOverhead(t *testing.T) {
+	const slow = `{"status":503,"first_delay_ms":300}`
+	often := func(c *Config) { c.KeepAliveInterval = 40 * time.Millisecond }
+	for name, test := range map[string]struct {
+		slow   string // the first call of the first deployment
+		stream bool
+		config func(*Config)
+		calls  string
+	}{
+		"slow refusal":            {slow: slow, calls: "a b"},
+		"slow refusal, stream":    {slow: slow, stream: true, calls: "a b"},
+		"nobody answers":          {slow: `{"text":"abc","first_delay_ms":60000}`, stream: true, calls: "a b"},
+		"silence with keep-alive": {slow: `{"text":"abc","first_delay_ms":300}`, stream: true, config: often, calls: "a"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, p := perform(t, stage{uncertain: true, scripts: map[string][]string{"a": {test.slow}}, config: test.config})
+			answer(t, h.post(chatBody(test.stream, "hi", "")), test.stream)
+			if p.calls() != test.calls {
+				t.Fatalf("calls = %s", p.calls())
+			}
+			if took := h.metric("tollgate.overhead")[fmt.Sprintf("stream=%v", test.stream)]; took.count != 1 || took.sum > .15 {
+				t.Errorf("overhead = %+v", took)
+			}
+		})
+	}
+}
+
+// Without an answer there is no status, so this is another way through the code.
+func TestAProviderThatHangsUpIsNotOverhead(t *testing.T) {
+	calls := 0
+	h := start(t, options{provider: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls++; calls == 1 {
+			time.Sleep(300 * time.Millisecond)
+			panic(http.ErrAbortHandler)
+		}
+		(&fakeprovider.Provider{}).ServeHTTP(w, r)
+	}), snapshot: func(document string) string {
+		return strings.Replace(document, `"retry_uncertain": false`, `"retry_uncertain": true`, 1)
+	}})
+	answer(t, h.post(chatBody(false, "hi", "")), false)
+	if took := h.metric("tollgate.overhead")["stream=false"]; calls != 2 || took.count != 1 || took.sum > .15 {
+		t.Errorf("%d calls, overhead = %+v", calls, took)
+	}
+}
+
+func TestTheDurationOfACallIsInSeconds(t *testing.T) {
+	h := start(t, options{})
+	answer(t, h.post(chatBody(false, `fake:{"text":"abc","first_delay_ms":300}`, "")), false)
+	h.expect("tollgate.requests.active", map[string]float64{"stream=false": 0})
+	for name, series := range map[string]string{"tollgate.provider.duration": "deployment=d_fake,stream=false", "tollgate.request.duration": "alias=chat-default,stream=false"} {
+		if took := h.metric(name)[series]; took.count != 1 || took.sum < .3 || took.sum > 3 {
+			t.Errorf("%s = %+v", name, took)
+		}
+	}
+}
+
+// A charge that reaches Redis only later is still one charge.
+func TestAChargeIsCountedOnce(t *testing.T) {
+	gate := &scriptedGate{close: func(_ context.Context, call int) error {
+		if call < 3 {
+			return admission.ErrNotAsked
+		}
+		return nil
+	}}
+	h := start(t, options{gate: gate, snapshot: priced})
+	answer(t, h.post(chatBody(false, "hi", "")), false)
+	eventually(t, "the settlement", func() bool { return len(gate.settled()) == 1 })
+	charged := gate.settled()[0].result
+	h.expect("tollgate.cost.micro_usd", map[string]float64{"alias=chat-default,basis=" + charged.Basis + ",deployment=d_fake": float64(charged.Cost)})
+}
+
 func TestMetricsOfLimitsAndMoney(t *testing.T) {
 	refuse := admission.Reason("")
 	var problem error
@@ -266,6 +341,37 @@ func TestMetricsShowWhatWaits(t *testing.T) {
 	h.expect("tollgate.settlements.waiting", map[string]float64{"": 0})
 }
 
+// The reservation may exist although the answer was lost, so it waits too.
+func TestAnAdmissionWithoutAnAnswerWaits(t *testing.T) {
+	gate := &scriptedGate{
+		admit: func(context.Context) (admission.Decision, error) {
+			return admission.Decision{}, errors.New("answer lost")
+		},
+		close: func(context.Context, int) error { return admission.ErrNotAsked },
+	}
+	h := start(t, options{gate: gate})
+	_ = h.post(chatBody(false, "hi", ""))
+	h.expect("tollgate.settlements.waiting", map[string]float64{"": 1})
+}
+
+// Reading the metrics must not change what happens to requests.
+func TestLookingAtACircuitDoesNotChangeIt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := quietCircuits()
+		opened(c)
+		time.Sleep(c.wait("d") + memory - time.Second)
+		probe, _ := c.enter("d", false)
+		time.Sleep(2 * time.Second)
+		if state := c.states()["d"]; state != circuitClosed {
+			t.Errorf("state = %d, want closed, because the outage is old", state)
+		}
+		probe.bad(false)
+		if c.wait("d") == 0 {
+			t.Error("the failure of the probe was ignored")
+		}
+	})
+}
+
 func TestMetricsShowCircuitsAndPolicyAge(t *testing.T) {
 	h := start(t, options{})
 	c := h.server.circuits
@@ -296,10 +402,23 @@ func TestTheReservationCarriesTheTrace(t *testing.T) {
 	if !regexp.MustCompile(`^00-`+theirs+`-[0-9a-f]{16}-01$`).MatchString(parent) || strings.Contains(parent, "b7ad6b7169203331") {
 		t.Errorf("trace_parent = %q", parent)
 	}
+	// A newer version of the standard has more flags. The usage event allows only the one for "kept".
+	req = h.request(t.Context(), chatBody(false, "hi", ""))
+	req.Header.Set("Traceparent", "00-"+theirs+"-b7ad6b7169203331-03")
+	req.Header.Set("Tracestate", "canary=text")
+	answer(t, h.do(req), false)
+	if parent := gate.admitted[1].Attempt.TraceParent; !strings.HasSuffix(parent, "-01") {
+		t.Errorf("trace_parent = %q", parent)
+	}
+	for _, span := range h.spans.GetSpans() {
+		if state := span.SpanContext.TraceState().String(); state != "" {
+			t.Errorf("%s has text of the client: %s", span.Name, state)
+		}
+	}
 	req = h.request(t.Context(), chatBody(false, "hi", ""))
 	req.Header.Set("Traceparent", "00-"+theirs+"-b7ad6b7169203331-00")
 	answer(t, h.do(req), false)
-	if parent := gate.admitted[1].Attempt.TraceParent; parent != "" {
+	if parent := gate.admitted[2].Attempt.TraceParent; parent != "" {
 		t.Errorf("trace_parent = %q for a trace that is not kept", parent)
 	}
 }

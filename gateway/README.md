@@ -99,7 +99,7 @@ After you repair an account or a credential, the gateway finds out by itself in 
 | --- | --- | --- |
 | `tollgate.requests` | `alias`, `stream`, `outcome`, `error_code` | Finished chat requests |
 | `tollgate.requests.active` | `stream` | Chat requests that are running |
-| `tollgate.request.duration` | `alias`, `stream` | Whole request |
+| `tollgate.request.duration` | `alias`, `stream` | Whole request, until its reservation is closed. The client has its answer before that |
 | `tollgate.overhead` | `stream` | Time until the answer, or its first part, without the client's upload, the provider, and pauses before a retry |
 | `tollgate.first_output` | `deployment` | From the call of the provider to the first output of a stream |
 | `tollgate.provider.calls` | `deployment`, `outcome`, `kind` | Finished calls. `kind` is `first`, `retry`, or `fallback` |

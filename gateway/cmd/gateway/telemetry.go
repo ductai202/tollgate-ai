@@ -33,7 +33,9 @@ func newTelemetry(ctx context.Context, getenv func(string) string, logger *slog.
 	otel.SetErrorHandler(otel.ErrorHandlerFunc(func(err error) {
 		now, until := time.Now(), quietUntil.Load()
 		if now.UnixNano() >= until && quietUntil.CompareAndSwap(until, now.Add(time.Minute).UnixNano()) {
-			logger.Warn("telemetry may be lost", "detail", err.Error())
+			const enough = 500 // the text can hold the whole answer of the receiver
+			detail := err.Error()
+			logger.Warn("telemetry may be lost", "detail", strings.ToValidUTF8(detail[:min(len(detail), enough)], ""))
 		}
 	}))
 	everything := getenv("OTEL_EXPORTER_OTLP_ENDPOINT") != ""
@@ -71,7 +73,9 @@ func newTelemetry(ctx context.Context, getenv func(string) string, logger *slog.
 	return t, runtime.Start(runtime.WithMeterProvider(t.metrics))
 }
 
-// shutdown sends what is left.
+// shutdown sends what is left, both at once: they share the time, and one can hang.
 func (t *telemetry) shutdown(ctx context.Context) error {
-	return errors.Join(t.traces.Shutdown(ctx), t.metrics.Shutdown(ctx))
+	traces := make(chan error, 1)
+	go func() { traces <- t.traces.Shutdown(ctx) }()
+	return errors.Join(t.metrics.Shutdown(ctx), <-traces)
 }

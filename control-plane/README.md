@@ -105,7 +105,7 @@ The control plane sends metrics and traces with OTLP ([ADR-0016](../docs/adr/001
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | Full address for traces only, used as given |
 | `OTEL_EXPORTER_OTLP_PROTOCOL` | `http/protobuf` if not set. There is no separate setting for each signal |
 | `OTEL_METRIC_EXPORT_INTERVAL` | Milliseconds between two exports, 15000 if not set |
-| `OTEL_TRACES_SAMPLER` | If not set, 10% of the requests are traced, and a request with a `traceparent` header follows its decision |
+| `OTEL_TRACES_SAMPLER` | If not set, 10% of the requests are traced, whatever a `traceparent` header says |
 
 The service name is `tollgate-control-plane`.
 
@@ -116,6 +116,7 @@ The service name is `tollgate-control-plane`.
 | `tollgate.usage.recorded` | Entries added to the ledger |
 | `tollgate.usage.refused` | Events moved to `usage_rejects` |
 | `tollgate.budget.repaired` | Budget counters that did not match the ledger |
+| `tollgate.budget.lost` | Times that Redis had lost all counters, although the ledger had entries this month |
 | `tollgate.corrections` | Corrections by hand that changed the ledger |
 | `tollgate.revocations.waiting` | Revocations that are not yet in Redis |
 | `tollgate.revocations.waiting.age` | Age of the oldest one, in seconds |

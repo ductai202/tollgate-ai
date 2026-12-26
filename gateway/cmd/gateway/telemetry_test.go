@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/trace"
@@ -105,6 +106,38 @@ func TestFewTracesAreKept(t *testing.T) {
 	_ = sending.shutdown(ctx)
 }
 
+// At the end there is little time, and one receiver that hangs must not use up that of the other.
+func TestTheLastMetricsDoNotWaitForTraces(t *testing.T) {
+	c, hang := &collector{}, make(chan struct{})
+	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/traces" {
+			<-hang
+			return
+		}
+		c.ServeHTTP(w, r)
+	}))
+	defer receiver.Close()
+	defer close(hang)
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", receiver.URL)
+	t.Setenv("OTEL_TRACES_SAMPLER", "always_on")
+	sending, err := newTelemetry(t.Context(), os.Getenv, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, span := sending.traces.Tracer("test").Start(t.Context(), "span")
+	span.End()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if err := sending.shutdown(ctx); err == nil {
+		t.Error("the lost traces are not reported")
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !slices.Contains(c.got, "/v1/metrics") {
+		t.Error("the last metrics are lost")
+	}
+}
+
 func TestALostCollectorDoesNotFillTheLog(t *testing.T) {
 	var log bytes.Buffer
 	sending, err := newTelemetry(t.Context(), func(string) string { return "" }, slog.New(slog.NewTextHandler(&log, nil)))
@@ -113,9 +146,12 @@ func TestALostCollectorDoesNotFillTheLog(t *testing.T) {
 	}
 	defer func() { _ = sending.shutdown(context.Background()) }()
 	for range 5 {
-		otel.Handle(errors.New("nobody receives"))
+		otel.Handle(errors.New("nobody receives" + strings.Repeat("é", 1<<20))) // the receiver chose the text
 	}
 	if n := strings.Count(log.String(), "nobody receives"); n != 1 {
 		t.Errorf("%d lines", n)
+	}
+	if n := log.Len(); n > 1000 {
+		t.Errorf("%d bytes", n)
 	}
 }

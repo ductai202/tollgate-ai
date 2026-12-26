@@ -178,14 +178,15 @@ const (
 	circuitOpen
 )
 
-// states tells how each deployment that was called stands.
+// states tells how each deployment that was called stands. It changes nothing, because
+// requests must go the same way whether somebody looks at the metrics or not.
 func (c *circuits) states() map[string]int64 {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	states := make(map[string]int64, len(c.all))
-	for deployment := range c.all {
-		switch k := c.of(deployment); {
-		case k.until.IsZero():
+	for deployment, k := range c.all {
+		switch {
+		case k.until.IsZero() || k.outdated():
 			states[deployment] = circuitClosed
 		case time.Until(k.until) > 0:
 			states[deployment] = circuitOpen

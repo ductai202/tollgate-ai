@@ -19,7 +19,7 @@ public sealed class Telemetry : IDisposable
     /// <summary>Older than this, a value is not given out: an old number would look like a current one.</summary>
     private static readonly TimeSpan Fresh = TimeSpan.FromMinutes(1);
 
-    private readonly Counter<long> recorded, refused, repaired, corrections;
+    private readonly Counter<long> recorded, refused, repaired, lost, corrections;
     private Seen? usage, revocations;
 
     private sealed record Seen(long Count, TimeSpan Age, long At);
@@ -32,6 +32,7 @@ public sealed class Telemetry : IDisposable
         recorded = Meter.CreateCounter<long>("tollgate.usage.recorded", "{event}", "Entries added to the ledger");
         refused = Meter.CreateCounter<long>("tollgate.usage.refused", "{event}", "Usage events moved to usage_rejects");
         repaired = Meter.CreateCounter<long>("tollgate.budget.repaired", "{counter}", "Budget counters that did not match the ledger");
+        lost = Meter.CreateCounter<long>("tollgate.budget.lost", "{loss}", "Times that Redis had lost all budget counters");
         corrections = Meter.CreateCounter<long>("tollgate.corrections", "{correction}", "Corrections by hand that changed the ledger");
         Meter.CreateObservableGauge("tollgate.usage.waiting", () => Count(usage), "{event}", "Usage events that wait in Redis");
         Meter.CreateObservableGauge("tollgate.usage.waiting.age", () => Age(usage), "s", "Age of the oldest waiting usage event");
@@ -47,6 +48,7 @@ public sealed class Telemetry : IDisposable
         recorded.Add(0);
         refused.Add(0);
         repaired.Add(0);
+        lost.Add(0);
         corrections.Add(0);
     }
 
@@ -55,11 +57,12 @@ public sealed class Telemetry : IDisposable
     public void Recorded(long count) => recorded.Add(count);
     public void Refused(long count) => refused.Add(count);
     public void Repaired(long count) => repaired.Add(count);
+    public void Lost() => lost.Add(1);
     public void Corrected() => corrections.Add(1);
 
     /// <summary>
     /// The span of an entry in the ledger, in the trace of its attempt. It follows the sampling decision of the
-    /// gateway, whatever sampler is set here.
+    /// gateway, unless <c>OTEL_TRACES_SAMPLER</c> says otherwise.
     /// </summary>
     public void Entry(ActivityContext attempt, DateTimeOffset start, UsageEntry entry)
     {
@@ -93,6 +96,18 @@ public sealed class Telemetry : IDisposable
 /// </summary>
 public static class TelemetrySetup
 {
+    /// <summary>
+    /// Keeps one request in ten. The caller's own decision does not count, because anybody could then have every request
+    /// recorded. An entry of the ledger is started only if the gateway keeps its trace, so it is always kept.
+    /// </summary>
+    private sealed class Sampling : Sampler
+    {
+        private readonly TraceIdRatioBasedSampler requests = new(0.1);
+
+        public override SamplingResult ShouldSample(in SamplingParameters span) =>
+            span.Kind == ActivityKind.Consumer ? new(SamplingDecision.RecordAndSample) : requests.ShouldSample(span);
+    }
+
     private const string Prefix = "OTEL_EXPORTER_OTLP_";
 
     public static void AddTelemetry(this WebApplicationBuilder builder)
@@ -131,12 +146,16 @@ public static class TelemetrySetup
         {
             telemetry.WithTracing(t =>
             {
-                // The library adds route and status to the span of a request. It hides the values of a query.
-                t.AddSource(Telemetry.Name).AddAspNetCoreInstrumentation().AddOtlpExporter(exporter => UseOwnEndpoint(exporter, "TRACES"));
+                // The library adds route and status to the span of a request. It hides the values of a query, but not other text of the client.
+                t.AddSource(Telemetry.Name).AddAspNetCoreInstrumentation(o => o.EnrichWithHttpRequest = (span, _) =>
+                {
+                    span.TraceStateString = null;
+                    span.SetTag("user_agent.original", null);
+                }).AddOtlpExporter(exporter => UseOwnEndpoint(exporter, "TRACES"));
                 // A sampler set in code would win over the variable.
                 if (!IsSet("OTEL_TRACES_SAMPLER"))
                 {
-                    t.SetSampler(new ParentBasedSampler(new TraceIdRatioBasedSampler(0.1)));
+                    t.SetSampler(new Sampling());
                 }
             });
         }

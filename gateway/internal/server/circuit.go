@@ -92,11 +92,13 @@ func (c *circuits) of(deployment string) *circuit {
 		c.all[deployment] = k
 	}
 	// Nobody needed the deployment for a while, so what it did then says little now.
-	if !k.until.IsZero() && time.Since(k.until) > memory {
+	if k.outdated() {
 		k.close()
 	}
 	return k
 }
+
+func (k *circuit) outdated() bool { return !k.until.IsZero() && time.Since(k.until) > memory }
 
 func (k *circuit) wait() time.Duration {
 	switch left := time.Until(k.until); {

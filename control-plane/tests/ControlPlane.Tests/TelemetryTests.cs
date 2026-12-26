@@ -239,6 +239,28 @@ public sealed class TelemetryTests(PostgresServer server, RoutingDatabase databa
     }
 
     [Fact]
+    public async Task Counters_that_were_lost_count_as_lost_and_not_as_repaired()
+    {
+        using var telemetry = new Telemetry();
+        using var instruments = new Instruments(telemetry);
+        var db = redis.GetDatabase();
+        var month = DateTime.UtcNow.ToString("yyyyMM", System.Globalization.CultureInfo.InvariantCulture);
+        await using var recorder = new Recorder(database.AppConnection, RedisConnection, telemetry);
+        await Until(async () => await db.KeyExistsAsync("hydrated"), "the first start");
+        Assert.Equal(0, instruments.Total("budget.lost")); // an empty ledger has nothing to lose
+        Assert.Empty(recorder.Logs);
+
+        await Ledger.AddAsync(database.AdminConnection, "t_lost", Request(), 500, month: month);
+        await Until(async () => await db.HashGetAsync($"budget:tenant:t_lost:{month}", "spent") == "500", "the counter");
+        var repaired = instruments.Total("budget.repaired");
+        await db.ExecuteAsync("FLUSHDB");
+        await Until(() => Task.FromResult(instruments.Total("budget.lost") > 0), "the loss");
+        await Task.Delay(1500, TestContext.Current.CancellationToken);
+        Assert.Equal((1, repaired), (instruments.Total("budget.lost"), instruments.Total("budget.repaired")));
+        Assert.Contains("Redis had lost", Assert.Single(recorder.Logs).Text);
+    }
+
+    [Fact]
     public async Task Only_a_correction_that_was_saved_counts()
     {
         await using var api = new ControlPlaneApi(database.AppConnection);
@@ -447,6 +469,9 @@ public sealed class TelemetryTests(PostgresServer server, RoutingDatabase databa
         using var request = new HttpRequestMessage(HttpMethod.Get, "/admin/v1/tenants/canary-path?secret=canary-query");
         request.Headers.TryAddWithoutValidation("Authorization", "Bearer canary-token");
         request.Headers.TryAddWithoutValidation("Cookie", "session=canary-cookie");
+        request.Headers.TryAddWithoutValidation("User-Agent", "canary-agent");
+        request.Headers.TryAddWithoutValidation("traceparent", Sampled);
+        request.Headers.TryAddWithoutValidation("tracestate", "canary=state");
         await http.SendAsync(request);
         await http.GetAsync("/livez");
         await Until(() => Task.FromResult(collector.Got("/v1/metrics", "tollgate-control-plane") && collector.Got("/v1/traces", "Microsoft.AspNetCore")), "both");
@@ -456,8 +481,10 @@ public sealed class TelemetryTests(PostgresServer server, RoutingDatabase databa
             await Until(() => Task.FromResult(collector.Got("/v1/metrics", meter)), meter);
         }
         Assert.All(collector.Received, r => Assert.Equal("application/x-protobuf", r.Type));
+        // Other tests in this process have connections without a name, so this cannot ask that no address is there.
+        Assert.True(collector.Got("/v1/metrics", "tollgate-db"), "the connections have no name");
         Assert.True(collector.Got("/v1/traces", "/admin/v1/tenants/{tenant}"), "no span has its route");
-        foreach (var canary in new[] { "canary-query", "canary-token", "canary-cookie" })
+        foreach (var canary in new[] { "canary-query", "canary-token", "canary-cookie", "canary-agent", "canary=state" })
         {
             Assert.DoesNotContain(collector.Received, r => r.Body.Contains(canary, StringComparison.Ordinal));
         }
@@ -483,11 +510,32 @@ public sealed class TelemetryTests(PostgresServer server, RoutingDatabase databa
         Assert.Null(app.Api.Services.GetService<MeterProvider>());
         for (var i = 0; i < 400; i++)
         {
-            await http.GetAsync("/livez");
+            using var request = new HttpRequestMessage(HttpMethod.Get, "/livez");
+            if (i % 2 == 0) // anybody can send this header, so it must not decide
+            {
+                request.Headers.Add("traceparent", $"00-{ActivityTraceId.CreateRandom()}-{SpanId}-01");
+            }
+            await http.SendAsync(request);
         }
         await Task.Delay(1500, TestContext.Current.CancellationToken);
         var traced = collector.Received.Sum(r => r.Body.Split("url.path").Length - 1);
         Assert.InRange(traced, 10, 90); // about 40
+    }
+
+    [Fact]
+    public async Task An_entry_follows_the_decision_of_the_gateway()
+    {
+        using var collector = new Collector();
+        await using var app = Start(("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", collector.Address + "/v1/traces"), ("OTEL_BSP_SCHEDULE_DELAY", "100"),
+            ("ConnectionStrings:Redis", RedisConnection));
+        using var http = app.Api.CreateClient();
+        var requests = Enumerable.Range(0, 40).Select(_ => Request()).ToList();
+        foreach (var request in requests)
+        {
+            await Add(Event(request, $"00-{ActivityTraceId.CreateRandom()}-{SpanId}-01"));
+        }
+        await Drained();
+        await Until(() => Task.FromResult(requests.All(r => collector.Got("/v1/traces", r))), "every entry");
     }
 
     [Fact]
