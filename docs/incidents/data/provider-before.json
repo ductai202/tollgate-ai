@@ -1,0 +1,157 @@
+{
+ "note": "Before the fix of the circuit. In this record, \"refused\" is a client that gave up after 60 seconds. Later records call it \"gave_up\".",
+ "began": "2026-12-26T13:48:08Z",
+ "requests_per_second": 10,
+ "events": [
+  {
+   "at": 0.0,
+   "what": "the traffic starts"
+  },
+  {
+   "at": 120.0,
+   "what": "the first provider stands still: it accepts connections, and never answers"
+  },
+  {
+   "at": 601.8,
+   "what": "the first provider answers again"
+  },
+  {
+   "at": 601.8,
+   "what": "all circuits are closed"
+  }
+ ],
+ "alerts": [],
+ "requests": {
+  "ok": 4205,
+  "provider_outcome_unknown": 2107,
+  "refused": 2106
+ },
+ "provider_calls": 8420,
+ "ledger": {
+  "requests": 8420,
+  "attempts": 8420,
+  "input_tokens": 332781,
+  "output_tokens": 425507,
+  "cost_micro_usd": 758288,
+  "estimated_cost_micro_usd": 712011,
+  "uncertain_cost_micro_usd": 712011
+ },
+ "ledger_by_kind": [
+  {
+   "count": 8420.0
+  }
+ ],
+ "calls": [
+  {
+   "deployment": "d_chat",
+   "kind": "first",
+   "outcome": "completed",
+   "count": 2.0
+  },
+  {
+   "deployment": "d_routed_0",
+   "kind": "first",
+   "outcome": "completed",
+   "count": 4187.0
+  },
+  {
+   "deployment": "d_routed_0",
+   "kind": "first",
+   "outcome": "provider_error",
+   "count": 2107.0
+  },
+  {
+   "deployment": "d_routed_0",
+   "kind": "first",
+   "outcome": "client_cancelled",
+   "count": 2106.0
+  }
+ ],
+ "ten_seconds": [
+  {"from": 0, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 10, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 20, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 30, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 40, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 50, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 60, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 70, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 80, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 90, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 100, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 110, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 120, "results": {"ok": 5, "provider_outcome_unknown": 47, "refused": 48}, "median_s": 60.0, "slowest_s": 60.0},
+  {"from": 130, "results": {"provider_outcome_unknown": 50, "refused": 50}, "median_s": 60.0, "slowest_s": 60.0},
+  {"from": 140, "results": {"provider_outcome_unknown": 50, "refused": 50}, "median_s": 60.0, "slowest_s": 60.0},
+  {"from": 150, "results": {"provider_outcome_unknown": 50, "refused": 50}, "median_s": 60.0, "slowest_s": 60.0},
+  {"from": 160, "results": {"provider_outcome_unknown": 50, "refused": 50}, "median_s": 60.0, "slowest_s": 60.0},
+  {"from": 170, "results": {"provider_outcome_unknown": 50, "refused": 50}, "median_s": 60.0, "slowest_s": 60.1},
+  {"from": 180, "results": {"provider_outcome_unknown": 50, "refused": 50}, "median_s": 60.0, "slowest_s": 60.0},
+  {"from": 190, "results": {"provider_outcome_unknown": 50, "refused": 50}, "median_s": 60.0, "slowest_s": 60.0},
+  {"from": 200, "results": {"provider_outcome_unknown": 50, "refused": 50}, "median_s": 60.0, "slowest_s": 60.0},
+  {"from": 210, "results": {"provider_outcome_unknown": 50, "refused": 50}, "median_s": 60.0, "slowest_s": 60.0},
+  {"from": 220, "results": {"provider_outcome_unknown": 50, "refused": 50}, "median_s": 60.0, "slowest_s": 60.0},
+  {"from": 230, "results": {"provider_outcome_unknown": 50, "refused": 50}, "median_s": 60.0, "slowest_s": 60.0},
+  {"from": 240, "results": {"provider_outcome_unknown": 50, "refused": 50}, "median_s": 60.0, "slowest_s": 60.0},
+  {"from": 250, "results": {"provider_outcome_unknown": 50, "refused": 50}, "median_s": 60.0, "slowest_s": 60.0},
+  {"from": 260, "results": {"provider_outcome_unknown": 50, "refused": 50}, "median_s": 60.0, "slowest_s": 60.0},
+  {"from": 270, "results": {"provider_outcome_unknown": 50, "refused": 50}, "median_s": 60.0, "slowest_s": 60.0},
+  {"from": 280, "results": {"provider_outcome_unknown": 50, "refused": 50}, "median_s": 60.0, "slowest_s": 60.0},
+  {"from": 290, "results": {"provider_outcome_unknown": 50, "refused": 50}, "median_s": 60.0, "slowest_s": 60.0},
+  {"from": 300, "results": {"provider_outcome_unknown": 50, "refused": 50}, "median_s": 60.0, "slowest_s": 60.0},
+  {"from": 310, "results": {"provider_outcome_unknown": 50, "refused": 50}, "median_s": 60.0, "slowest_s": 60.0},
+  {"from": 320, "results": {"provider_outcome_unknown": 50, "refused": 50}, "median_s": 60.0, "slowest_s": 60.0},
+  {"from": 330, "results": {"provider_outcome_unknown": 50, "refused": 50}, "median_s": 60.0, "slowest_s": 60.0},
+  {"from": 340, "results": {"provider_outcome_unknown": 50, "refused": 50}, "median_s": 60.0, "slowest_s": 60.0},
+  {"from": 350, "results": {"provider_outcome_unknown": 50, "refused": 50}, "median_s": 60.0, "slowest_s": 60.0},
+  {"from": 360, "results": {"provider_outcome_unknown": 50, "refused": 50}, "median_s": 60.0, "slowest_s": 60.0},
+  {"from": 370, "results": {"provider_outcome_unknown": 50, "refused": 50}, "median_s": 60.0, "slowest_s": 60.0},
+  {"from": 380, "results": {"provider_outcome_unknown": 50, "refused": 50}, "median_s": 60.0, "slowest_s": 60.0},
+  {"from": 390, "results": {"provider_outcome_unknown": 50, "refused": 50}, "median_s": 60.0, "slowest_s": 60.0},
+  {"from": 400, "results": {"provider_outcome_unknown": 50, "refused": 50}, "median_s": 60.0, "slowest_s": 60.0},
+  {"from": 410, "results": {"provider_outcome_unknown": 50, "refused": 50}, "median_s": 60.0, "slowest_s": 60.0},
+  {"from": 420, "results": {"provider_outcome_unknown": 50, "refused": 50}, "median_s": 60.0, "slowest_s": 60.0},
+  {"from": 430, "results": {"provider_outcome_unknown": 50, "refused": 50}, "median_s": 60.0, "slowest_s": 60.0},
+  {"from": 440, "results": {"provider_outcome_unknown": 50, "refused": 50}, "median_s": 60.0, "slowest_s": 60.0},
+  {"from": 450, "results": {"provider_outcome_unknown": 50, "refused": 50}, "median_s": 60.0, "slowest_s": 60.0},
+  {"from": 460, "results": {"provider_outcome_unknown": 50, "refused": 50}, "median_s": 60.0, "slowest_s": 60.0},
+  {"from": 470, "results": {"provider_outcome_unknown": 50, "refused": 50}, "median_s": 60.0, "slowest_s": 60.0},
+  {"from": 480, "results": {"provider_outcome_unknown": 50, "refused": 50}, "median_s": 60.0, "slowest_s": 60.0},
+  {"from": 490, "results": {"provider_outcome_unknown": 50, "refused": 50}, "median_s": 60.0, "slowest_s": 60.0},
+  {"from": 500, "results": {"provider_outcome_unknown": 50, "refused": 50}, "median_s": 60.0, "slowest_s": 60.0},
+  {"from": 510, "results": {"provider_outcome_unknown": 50, "refused": 50}, "median_s": 60.0, "slowest_s": 60.0},
+  {"from": 520, "results": {"provider_outcome_unknown": 50, "refused": 50}, "median_s": 60.0, "slowest_s": 60.0},
+  {"from": 530, "results": {"provider_outcome_unknown": 50, "refused": 50}, "median_s": 60.0, "slowest_s": 60.0},
+  {"from": 540, "results": {"provider_outcome_unknown": 10, "refused": 8, "ok": 82}, "median_s": 56.95, "slowest_s": 60.1},
+  {"from": 550, "results": {"ok": 100}, "median_s": 46.95, "slowest_s": 51.9},
+  {"from": 560, "results": {"ok": 100}, "median_s": 36.95, "slowest_s": 42.1},
+  {"from": 570, "results": {"ok": 100}, "median_s": 27.0, "slowest_s": 32.1},
+  {"from": 580, "results": {"ok": 100}, "median_s": 17.0, "slowest_s": 22.0},
+  {"from": 590, "results": {"ok": 100}, "median_s": 6.9, "slowest_s": 12.0},
+  {"from": 600, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 2.0},
+  {"from": 610, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 620, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 630, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 640, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 650, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 660, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 670, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 680, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 690, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 700, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 710, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 720, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 730, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 740, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 750, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.1},
+  {"from": 760, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 770, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 780, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 790, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 800, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 810, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 820, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 830, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 840, "results": {"ok": 18}, "median_s": 0.0, "slowest_s": 0.0}
+ ]
+}

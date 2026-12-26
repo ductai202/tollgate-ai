@@ -1,5 +1,5 @@
 flowchart LR
-  N["<b>1. Normal traffic</b><br/>k6 runs all the time"] --> B["<b>2. Fault</b><br/>stop or slow down<br/>one part"]
+  N["<b>1. Normal traffic</b><br/>10 requests a second,<br/>all the time"] --> B["<b>2. Fault</b><br/>stop or slow down<br/>one part"]
   B --> A["<b>3. Detection</b><br/>which alert fires,<br/>and after how long?"]
   A --> K["<b>4. Runbook</b><br/>follow it word for word"]
   K --> V["<b>5. Recovery</b><br/>compare the ledger, counters,<br/>and provider calls"]

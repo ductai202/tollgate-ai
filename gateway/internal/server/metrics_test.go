@@ -286,6 +286,25 @@ func TestAChargeIsCountedOnce(t *testing.T) {
 	h.expect("tollgate.cost.micro_usd", map[string]float64{"alias=chat-default,basis=" + charged.Basis + ",deployment=d_fake": float64(charged.Cost)})
 }
 
+// refusals gives the counters of all reasons, with 1 for those that are named.
+func refusals(happened ...string) map[string]float64 {
+	counts := map[string]float64{}
+	for _, reason := range []string{"revoked", "concurrency", "rate", "tokens", "budget", "not_rebuilt", "backlog", "unavailable"} {
+		counts["reason="+reason] = 0
+	}
+	for _, reason := range happened {
+		counts["reason="+reason] = 1
+	}
+	return counts
+}
+
+// Prometheus sees no increase in a counter that begins with its first events,
+// so a short outage would not be in any graph.
+func TestCountersOfRefusalsExistBeforeTheFirstOne(t *testing.T) {
+	h := start(t, options{})
+	h.expect("tollgate.admissions.refused", refusals())
+}
+
 func TestMetricsOfLimitsAndMoney(t *testing.T) {
 	refuse := admission.Reason("")
 	var problem error
@@ -298,7 +317,7 @@ func TestMetricsOfLimitsAndMoney(t *testing.T) {
 	_ = h.post(chatBody(false, "hi", ""))
 	refuse, problem = "", admission.ErrNotAsked
 	_ = h.post(chatBody(false, "hi", ""))
-	h.expect("tollgate.admissions.refused", map[string]float64{"reason=budget": 1, "reason=unavailable": 1})
+	h.expect("tollgate.admissions.refused", refusals("budget", "unavailable"))
 
 	tokens, cost, estimated := map[string]float64{}, map[string]float64{}, 0.0
 	for i, s := range gate.settled() {
@@ -461,7 +480,8 @@ func TestAClientThatLeavesSaysNothingAboutRedis(t *testing.T) {
 		t.Fatal("got an answer")
 	}
 	h.expect("tollgate.requests", map[string]float64{"alias=chat-default,outcome=client_cancelled,stream=false": 1})
-	if refused, redis := h.metric("tollgate.admissions.refused"), h.metric("tollgate.redis.duration"); len(refused) != 0 || redis["operation=admit,result=error"].count != 0 {
-		t.Errorf("refused %v, questions %v", refused, redis)
+	h.expect("tollgate.admissions.refused", refusals())
+	if redis := h.metric("tollgate.redis.duration"); redis["operation=admit,result=error"].count != 0 {
+		t.Errorf("questions %v", redis)
 	}
 }

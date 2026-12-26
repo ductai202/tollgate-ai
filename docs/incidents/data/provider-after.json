@@ -1,0 +1,176 @@
+{
+ "began": "2026-12-26T14:05:56Z",
+ "requests_per_second": 10,
+ "events": [
+  {
+   "at": 0.0,
+   "what": "the traffic starts"
+  },
+  {
+   "at": 120.0,
+   "what": "the first provider stands still: it accepts connections, and never answers"
+  },
+  {
+   "at": 601.2,
+   "what": "the first provider answers again"
+  },
+  {
+   "at": 686.6,
+   "what": "all circuits are closed"
+  }
+ ],
+ "alerts": [
+  {
+   "alert": "CircuitOpen",
+   "from": 495,
+   "to": 685
+  }
+ ],
+ "requests": {
+  "ok": 8609,
+  "gave_up": 333,
+  "provider_outcome_unknown": 325
+ },
+ "provider_calls": 9269,
+ "ledger": {
+  "requests": 9269,
+  "attempts": 9269,
+  "input_tokens": 131400,
+  "output_tokens": 74411,
+  "cost_micro_usd": 205811,
+  "estimated_cost_micro_usd": 111090,
+  "uncertain_cost_micro_usd": 111090
+ },
+ "ledger_by_kind": [
+  {
+   "count": 9269.0
+  }
+ ],
+ "calls": [
+  {
+   "deployment": "d_chat",
+   "kind": "first",
+   "outcome": "completed",
+   "count": 2.0
+  },
+  {
+   "deployment": "d_routed_0",
+   "kind": "first",
+   "outcome": "completed",
+   "count": 4007.0
+  },
+  {
+   "deployment": "d_routed_0",
+   "kind": "first",
+   "outcome": "provider_error",
+   "count": 325.0
+  },
+  {
+   "deployment": "d_routed_0",
+   "kind": "first",
+   "outcome": "client_cancelled",
+   "count": 333.0
+  },
+  {
+   "deployment": "d_routed_1",
+   "kind": "first",
+   "outcome": "completed",
+   "count": 4599.0
+  }
+ ],
+ "ten_seconds": [
+  {"from": 0, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 10, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 20, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 30, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 40, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 50, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 60, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 70, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 80, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 90, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 100, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 110, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 120, "results": {"ok": 6, "gave_up": 48, "provider_outcome_unknown": 46}, "median_s": 60.0, "slowest_s": 60.0},
+  {"from": 130, "results": {"provider_outcome_unknown": 50, "gave_up": 50}, "median_s": 60.0, "slowest_s": 60.0},
+  {"from": 140, "results": {"provider_outcome_unknown": 50, "gave_up": 50}, "median_s": 60.0, "slowest_s": 60.0},
+  {"from": 150, "results": {"provider_outcome_unknown": 50, "gave_up": 50}, "median_s": 60.0, "slowest_s": 60.0},
+  {"from": 160, "results": {"provider_outcome_unknown": 50, "gave_up": 50}, "median_s": 60.0, "slowest_s": 60.0},
+  {"from": 170, "results": {"provider_outcome_unknown": 50, "gave_up": 50}, "median_s": 60.0, "slowest_s": 60.0},
+  {"from": 180, "results": {"ok": 55, "provider_outcome_unknown": 23, "gave_up": 22}, "median_s": 0.0, "slowest_s": 60.0},
+  {"from": 190, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 200, "results": {"ok": 98, "gave_up": 1, "provider_outcome_unknown": 1}, "median_s": 0.0, "slowest_s": 60.0},
+  {"from": 210, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 220, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 230, "results": {"ok": 98, "gave_up": 2}, "median_s": 0.0, "slowest_s": 60.0},
+  {"from": 240, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 250, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 260, "results": {"ok": 99, "gave_up": 1}, "median_s": 0.0, "slowest_s": 60.0},
+  {"from": 270, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 280, "results": {"ok": 99, "gave_up": 1}, "median_s": 0.0, "slowest_s": 60.0},
+  {"from": 290, "results": {"ok": 99, "gave_up": 1}, "median_s": 0.0, "slowest_s": 60.0},
+  {"from": 300, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 310, "results": {"ok": 99, "gave_up": 1}, "median_s": 0.0, "slowest_s": 60.0},
+  {"from": 320, "results": {"ok": 99, "provider_outcome_unknown": 1}, "median_s": 0.0, "slowest_s": 60.0},
+  {"from": 330, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 340, "results": {"ok": 99, "gave_up": 1}, "median_s": 0.0, "slowest_s": 60.0},
+  {"from": 350, "results": {"ok": 99, "provider_outcome_unknown": 1}, "median_s": 0.0, "slowest_s": 60.0},
+  {"from": 360, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 370, "results": {"ok": 99, "provider_outcome_unknown": 1}, "median_s": 0.0, "slowest_s": 60.0},
+  {"from": 380, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 390, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 400, "results": {"ok": 99, "gave_up": 1}, "median_s": 0.0, "slowest_s": 60.0},
+  {"from": 410, "results": {"ok": 99, "gave_up": 1}, "median_s": 0.0, "slowest_s": 60.0},
+  {"from": 420, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 430, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 440, "results": {"ok": 99, "gave_up": 1}, "median_s": 0.0, "slowest_s": 60.0},
+  {"from": 450, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 460, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 470, "results": {"ok": 99, "provider_outcome_unknown": 1}, "median_s": 0.0, "slowest_s": 60.0},
+  {"from": 480, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 490, "results": {"ok": 99, "provider_outcome_unknown": 1}, "median_s": 0.0, "slowest_s": 60.0},
+  {"from": 500, "results": {"ok": 99, "gave_up": 1}, "median_s": 0.0, "slowest_s": 60.0},
+  {"from": 510, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 520, "results": {"ok": 99, "gave_up": 1}, "median_s": 0.0, "slowest_s": 60.0},
+  {"from": 530, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 540, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 550, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 560, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 570, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 580, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 590, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 600, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 610, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 620, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 630, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 640, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 650, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 660, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 670, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 680, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 690, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 700, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 710, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 720, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 730, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 740, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 750, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 760, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 770, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 780, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 790, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 800, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 810, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 820, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 830, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 840, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 850, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 860, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 870, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 880, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 890, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 900, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 910, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 920, "results": {"ok": 67}, "median_s": 0.0, "slowest_s": 0.0}
+ ]
+}

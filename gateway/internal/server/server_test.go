@@ -251,6 +251,37 @@ func TestSlowClientIsNotMistakenForASilentProvider(t *testing.T) {
 	}
 }
 
+// Covers FS-04: every event of the provider starts the wait again, so a long answer is no silence.
+func TestASlowStreamIsNotMistakenForASilentProvider(t *testing.T) {
+	h := start(t, options{config: func(c *Config) { c.ProviderIdleTimeout = 400 * time.Millisecond }})
+	got := readStream(t, h.post(chatBody(true, `fake:{"text":"abcdefghijkl","chunk_runes":1,"chunk_delay_ms":60}`, "")))
+	if !got.complete() || got.content != "abcdefghijkl" {
+		t.Errorf("got %+v", got)
+	}
+}
+
+// Covers FS-03 and FS-09: when the gateway gives up on a stream, it tells the client and ends the provider's call.
+func TestAStreamThatGoesWrongEndsTheProviderCall(t *testing.T) {
+	for name, script := range map[string]string{
+		"silent after some output": `{"text":"abc","chunk_runes":1,"hang_after":2}`,
+		"event that is too large":  `{"text":"` + strings.Repeat("x", 3000) + `","repeat":1000,"chunk_delay_ms":10}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := start(t, options{config: func(c *Config) { c.ProviderIdleTimeout, c.MaxEventBytes = 300*time.Millisecond, 1000 }})
+			h.forgiving = true
+			resp := h.post(chatBody(true, "fake:"+script, ""))
+			if resp.StatusCode == http.StatusOK {
+				if got := readStream(t, resp); got.done || got.err == nil || got.err.Code != "stream_interrupted" {
+					t.Errorf("got %+v", got)
+				}
+			} else if e := readError(t, resp.Body); e.Code != "provider_outcome_unknown" {
+				t.Errorf("got %d %+v", resp.StatusCode, e)
+			}
+			eventually(t, "the end of the provider's call", func() bool { return h.provider.Stats().Cancelled == 1 })
+		})
+	}
+}
+
 func TestStreamMayOutliveTheBodyTimeout(t *testing.T) {
 	h := start(t, options{config: func(c *Config) { c.BodyTimeout = 100 * time.Millisecond }})
 	got := readStream(t, h.post(chatBody(true, `fake:{"text":"abcdef","chunk_runes":1,"chunk_delay_ms":60}`, "")))

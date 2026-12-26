@@ -83,6 +83,68 @@ tests:
         alertname: GatewayErrors
         exp_alerts: []
 
+  - name: "a silent provider without a fallback: fires after 5 minutes"
+    interval: 15s
+    input_series:
+      - series: 'tollgate_requests_total{alias="chat",stream="false",outcome="completed",job="tollgate-gateway"}'
+        values: '0+880x80'
+      - series: 'tollgate_requests_total{alias="chat",stream="false",outcome="provider_error",error_code="provider_outcome_unknown",job="tollgate-gateway"}'
+        values: '0+60x80'
+      - series: 'tollgate_requests_total{alias="chat",stream="false",outcome="provider_error",error_code="no_healthy_deployment",job="tollgate-gateway"}'
+        values: '0+30x80'
+      - series: 'tollgate_requests_total{alias="chat",stream="false",outcome="partial",error_code="stream_interrupted",job="tollgate-gateway"}'
+        values: '0+30x80'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: ProviderErrors
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: ProviderErrors
+        exp_alerts:
+          - exp_labels: {severity: "page"}
+            exp_annotations: {summary: "More than 10 percent of requests fail because of a provider.", runbook: docs/runbooks/provider-errors.md}
+
+  - name: "every request waits until its deadline: fires"
+    interval: 15s
+    input_series:
+      - series: 'tollgate_requests_total{alias="chat",stream="false",outcome="deadline",error_code="deadline_exceeded",job="tollgate-gateway"}'
+        values: '0+100x80'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: ProviderErrors
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: ProviderErrors
+        exp_alerts:
+          - exp_labels: {severity: "page"}
+            exp_annotations: {summary: "More than 10 percent of requests fail because of a provider.", runbook: docs/runbooks/provider-errors.md}
+
+  - name: "9 percent of provider errors stays quiet"
+    interval: 15s
+    input_series:
+      - series: 'tollgate_requests_total{alias="chat",stream="false",outcome="completed",job="tollgate-gateway"}'
+        values: '0+910x80'
+      - series: 'tollgate_requests_total{alias="chat",stream="false",outcome="provider_error",error_code="provider_error",job="tollgate-gateway"}'
+        values: '0+90x80'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: ProviderErrors
+        exp_alerts: []
+
+  - name: "limits and our own errors are not the fault of a provider"
+    interval: 15s
+    input_series:
+      - series: 'tollgate_requests_total{alias="chat",stream="false",outcome="completed",job="tollgate-gateway"}'
+        values: '0+100x80'
+      - series: 'tollgate_requests_total{alias="chat",stream="false",outcome="rejected",error_code="rate_limited",job="tollgate-gateway"}'
+        values: '0+500x80'
+      - series: 'tollgate_requests_total{alias="chat",stream="false",outcome="rejected",error_code="admission_unavailable",job="tollgate-gateway"}'
+        values: '0+500x80'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: ProviderErrors
+        exp_alerts: []
+
   - name: "p99 of 75 ms: fires after 10 minutes"
     interval: 15s
     input_series:

@@ -283,6 +283,7 @@ func TestChargesWhatWasReallyUsed(t *testing.T) {
 	const (
 		reported = "reported" // the numbers in the provider's answer
 		held     = "held"     // the estimate, in full
+		partial  = "partial"  // the same, and the ledger says that the client got a part of the answer
 		kept     = "kept"     // the estimate too, but the answer is complete
 		released = "released"
 	)
@@ -296,6 +297,7 @@ func TestChargesWhatWasReallyUsed(t *testing.T) {
 		"answer without usage":  {`{"text":"ok","omit_usage":true}`, false, kept},
 		"stream without usage":  {`{"text":"ok","omit_usage":true}`, true, kept},
 		"cut stream":            {`{"text":"ok","disconnect_after":1}`, true, held},
+		"cut after output":      {`{"text":"ok","disconnect_after":2}`, true, partial},
 		"cut answer":            {`{"text":"ok","disconnect_after":1}`, false, held},
 		"refused":               {`{"status":400}`, false, released},
 		"refused stream":        {`{"status":429}`, true, released},
@@ -330,8 +332,8 @@ func TestChargesWhatWasReallyUsed(t *testing.T) {
 				return
 			}
 			result := *got.result
-			if result.Outcome == "" {
-				t.Error("no outcome")
+			if result.Outcome == "" || (result.Outcome == outcomePartial) != (test.want == partial) {
+				t.Errorf("outcome = %q, want %s", result.Outcome, test.want)
 			}
 			result.Outcome = ""
 			want := admission.Result{Kind: admission.UncertainHold, Basis: admission.Estimated, InputTokens: attempt.InputTokens, OutputTokens: attempt.OutputTokens, Cost: reserved.Cost}

@@ -341,6 +341,8 @@ Why the extra function? `defer ex.permit.leave()` would look up `ex.permit` **no
 
 A permit also carries a `generation`, a number that grows when the circuit opens or closes. This is the idea of a `rowversion` column: a result that belongs to an older version is ignored.
 
+**A test clock for hours of silence.** `TestASilentProviderOpensTheCircuit` plays five minutes of traffic in a few milliseconds. `synctest.Test` gives the test its own clock, like `FakeTimeProvider` in .NET, but the code under test does not need to know about it: `time.Now` and `time.Sleep` simply use the fake clock. `time.AfterFunc(time.Minute, ...)` is a `Timer` that fires once. The test found what a test with a short timeout had hidden: a failure that arrives later than the window looks at the wrong calls.
+
 ### Measuring what happens
 
 `metrics.go` holds all instruments of the gateway. The ideas are the same as in `System.Diagnostics.Metrics`:

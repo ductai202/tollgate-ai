@@ -37,6 +37,13 @@ const (
 	kindFallback = "fallback" // at another one
 )
 
+// refusedUnavailable is the reason when Redis gave no answer.
+const refusedUnavailable = "unavailable"
+
+func (m *metrics) refusal(ctx context.Context, reason string, count int64) {
+	m.refused.Add(ctx, count, metric.WithAttributes(attribute.String("reason", reason)))
+}
+
 // newMetrics creates the instruments, and lets the gauges read the server's state
 // each time that metrics are sent.
 func newMetrics(meters metric.MeterProvider, s *Server) *metrics {
@@ -62,6 +69,10 @@ func newMetrics(meters metric.MeterProvider, s *Server) *metrics {
 		redis:       seconds("tollgate.redis.duration", "Questions to the counters", .0002, .0005, .001, .002, .005, .01, .025, .05, .1, .25, 1),
 		ratio: must(meter.Float64Histogram("tollgate.cost.ratio", metric.WithDescription("Real cost divided by the estimate"),
 			metric.WithExplicitBucketBoundaries(.01, .05, .1, .25, .5, .75, 1, 1.25, 2, 5))),
+	}
+	// Prometheus sees no increase in a counter that begins with its first events.
+	for _, reason := range append([]admission.Reason{refusedUnavailable}, admission.Reasons...) {
+		m.refusal(context.Background(), string(reason), 0)
 	}
 	must(meter.Int64ObservableGauge("tollgate.circuit.state", metric.WithDescription("0 closed, 1 probing, 2 open"),
 		metric.WithInt64Callback(func(_ context.Context, o metric.Int64Observer) error {

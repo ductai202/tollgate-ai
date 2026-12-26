@@ -1,0 +1,158 @@
+{
+ "began": "2026-12-26T14:22:18Z",
+ "requests_per_second": 10,
+ "events": [
+  {
+   "at": 0.0,
+   "what": "the traffic starts"
+  },
+  {
+   "at": 124.9,
+   "what": "the copy of Redis stops copying"
+  },
+  {
+   "at": 124.9,
+   "what": "a key is revoked"
+  },
+  {
+   "at": 155.8,
+   "what": "Redis dies"
+  },
+  {
+   "at": 156.6,
+   "what": "the copy takes over"
+  },
+  {
+   "at": 168.3,
+   "what": "the counter is repaired, 12 s after the takeover. It had missed up to 3355 micro-USD"
+  },
+  {
+   "at": 168.3,
+   "what": "the key that was revoked in the gap gets {'invalid_api_key'}"
+  }
+ ],
+ "alerts": [
+  {
+   "alert": "BudgetCountersRepaired",
+   "from": 210,
+   "to": 830
+  }
+ ],
+ "requests": {
+  "ok": 9449,
+  "admission_unavailable": 34
+ },
+ "provider_calls": 9452,
+ "ledger": {
+  "requests": 9451,
+  "attempts": 9451,
+  "input_tokens": 94510,
+  "output_tokens": 9451,
+  "cost_micro_usd": 103961,
+  "estimated_cost_micro_usd": 0,
+  "uncertain_cost_micro_usd": 0
+ },
+ "ledger_by_kind": [
+  {
+   "count": 9451.0
+  }
+ ],
+ "most_missing_micro_usd": 3355,
+ "ten_seconds": [
+  {"from": 0, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 10, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 20, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 30, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 40, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 50, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 60, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 70, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 80, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 90, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 100, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 110, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 120, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 130, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 140, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 150, "results": {"ok": 66, "admission_unavailable": 34}, "median_s": 0.0, "slowest_s": 1.1},
+  {"from": 160, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 170, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 180, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 190, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 200, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 210, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 220, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.1},
+  {"from": 230, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 240, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 250, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 260, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 270, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 280, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 290, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 300, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 310, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 320, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 330, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 340, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 350, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 360, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 370, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 380, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 390, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 400, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 410, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 420, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 430, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 440, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 450, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 460, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 470, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 480, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 490, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 500, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 510, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 520, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 530, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 540, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 550, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 560, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 570, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 580, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 590, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 600, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 610, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 620, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 630, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 640, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 650, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 660, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 670, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 680, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 690, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 700, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 710, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 720, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 730, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 740, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 750, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 760, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 770, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 780, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 790, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 800, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 810, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 820, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 830, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 840, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 850, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 860, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 870, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 880, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 890, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 900, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 910, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 920, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 930, "results": {"ok": 100}, "median_s": 0.0, "slowest_s": 0.0},
+  {"from": 940, "results": {"ok": 83}, "median_s": 0.0, "slowest_s": 0.0}
+ ]
+}
