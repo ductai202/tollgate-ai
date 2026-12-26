@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -212,6 +213,27 @@ func serve(t *testing.T, overrides map[string]string) string {
 	case <-time.After(10 * time.Second):
 		t.Fatal("no startup log line")
 		return ""
+	}
+}
+
+// A profile can hold prompts and keys, so it has its own address, and needs a decision.
+func TestProfilesOnlyOnTheirOwnAddress(t *testing.T) {
+	var listen net.ListenConfig
+	free, err := listen.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := free.Addr().String()
+	_ = free.Close()
+	ops := serve(t, map[string]string{"TOLLGATE_PPROF_LISTEN": address})
+	for url, want := range map[string]int{
+		"http://" + address + "/debug/pprof/heap?debug=1": http.StatusOK,
+		"http://" + address + "/readyz":                   http.StatusNotFound,
+		ops + "/debug/pprof/heap":                         http.StatusNotFound,
+	} {
+		if status := get(t, url); status != want {
+			t.Errorf("GET %s = %d, want %d", url, status, want)
+		}
 	}
 }
 

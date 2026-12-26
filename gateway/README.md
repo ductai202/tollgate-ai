@@ -54,6 +54,7 @@ All options are listed in [`internal/fakeprovider/provider.go`](internal/fakepro
 | `TOLLGATE_CREDENTIALS_DIR` | None | Directory with one file per `credential_ref`. Required for a real provider. Read for each call, so a secret can be added or replaced at any time |
 | `TOLLGATE_LISTEN` | `:8080` | Public API |
 | `TOLLGATE_OPS_LISTEN` | `:8081` | `/livez`, `/readyz`, and `/policy`. Keep it internal |
+| `TOLLGATE_PPROF_LISTEN` | None | Serves memory and CPU profiles on this address, for load tests. **They can hold prompts and keys, so never open it where real traffic runs** |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | None | Sends traces and metrics over OTLP/HTTP to one address |
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | None | Sends only traces, to exactly this address |
 | `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` | None | Sends only metrics, to exactly this address |

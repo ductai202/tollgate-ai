@@ -1,0 +1,71 @@
+# Fixed CPUs for each part, next to full.yaml and telemetry.yaml, for tests/load/run.py.
+# It expects 8 CPUs: 0-1 what is measured, 2-3 the provider, 4 Redis, 5-6 k6, 7 the rest.
+x-hardened: &hardened
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+x-gateway: &gateway
+  <<: *hardened
+  build: { context: ../../gateway, target: gateway }
+  image: tollgate-gateway
+  stop_grace_period: 40s
+  secrets: [gateway-token, redis-password]
+  logging: &small { driver: local, options: { max-size: 20m, max-file: "2" } }
+  environment: &gateway-environment
+    TOLLGATE_CONTROL_PLANE_URL: http://control-plane:8080
+    TOLLGATE_CONTROL_PLANE_TOKEN_FILE: /run/secrets/gateway-token
+    TOLLGATE_ALLOW_INSECURE_CONTROL_PLANE: "true"
+    TOLLGATE_REDIS_URL: redis://redis:6379
+    TOLLGATE_REDIS_PASSWORD_FILE: /run/secrets/redis-password
+    TOLLGATE_ALLOW_INSECURE_REDIS: "true"
+    TOLLGATE_PROVIDER_HOSTS: provider:9090
+    TOLLGATE_ALLOW_INSECURE_FAKE: "true"
+    TOLLGATE_PPROF_LISTEN: ":6060"
+    OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: ${LOAD_METRICS-http://prometheus:9090/api/v1/otlp/v1/metrics}
+    OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: ${LOAD_TRACES-http://jaeger:4318/v1/traces}
+    OTEL_TRACES_SAMPLER: traceidratio # as in normal operation, 1 of 10 traces
+    OTEL_TRACES_SAMPLER_ARG: "0.1"
+    OTEL_METRIC_EXPORT_INTERVAL: "5000"
+
+services:
+  gateway:
+    cpuset: ${GATEWAY_CPUS:-0,1}
+    logging: *small
+    environment: *gateway-environment
+    ports: ["127.0.0.1:16060:6060"]
+  gateway-2:
+    <<: *gateway
+    cpuset: "1"
+    profiles: [many]
+  gateway-3:
+    <<: *gateway
+    cpuset: "2"
+    profiles: [many]
+
+  provider:
+    <<: *hardened
+    build: { context: ../../gateway, target: fakeprovider }
+    cpuset: ${PROVIDER_CPUS:-2,3}
+    environment: { FAKE_PROVIDER_LISTEN: ":9090" }
+    logging: { driver: none }
+  fake-provider: { cpuset: "7" } # not used here
+
+  proxy-go:
+    <<: *hardened
+    build: { context: ../../tests/load/proxies/go }
+    cpuset: "0,1"
+    environment: &proxy { UPSTREAM: "http://provider:9090", PROXY_TOKEN: small-proxy }
+  proxy-dotnet:
+    <<: *hardened
+    build: { context: ../../tests/load/proxies/dotnet }
+    cpuset: "0,1"
+    environment: *proxy
+    tmpfs: [/tmp]
+
+  redis: { cpuset: "4" }
+  postgres: { cpuset: "7" }
+  control-plane: { cpuset: "7", logging: *small }
+  prometheus: { cpuset: "7" }
+  jaeger: { cpuset: "7" }
+  grafana: { cpuset: "7" }
