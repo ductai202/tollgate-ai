@@ -333,6 +333,130 @@ func TestOldStreamsThatBreakAreComparedWithTheirOwnCalls(t *testing.T) {
 	})
 }
 
+// Found by the provider incident of 2026-12-26. A silent provider is noticed only after
+// 60 seconds. By then the last 30 seconds are full of calls that still wait, and half of
+// them, without a stream, never say anything.
+func TestASilentProviderOpensTheCircuit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := quietCircuits()
+		started := time.Now()
+		for c.wait("d") == 0 && time.Since(started) < 5*time.Minute {
+			stream, _ := c.enter("d", false)
+			_, _ = c.enter("d", false) // it waits for its answer until the client gives up
+			time.AfterFunc(time.Minute, func() { stream.bad(false) })
+			time.Sleep(200 * time.Millisecond)
+		}
+		if took := time.Since(started); took > 65*time.Second {
+			t.Errorf("the circuit was still closed after %v", took)
+		}
+		time.Sleep(time.Minute) // the calls on their way end inside the test
+	})
+}
+
+// A deployment that also answers is not silent: calls that wait are no failures.
+func TestLateFailuresAreComparedWithEveryAnswer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := quietCircuits()
+		var old []*permit
+		for range 24 {
+			p, _ := c.enter("d", false)
+			old = append(old, p)
+		}
+		time.Sleep(time.Minute)
+		for _, p := range old[:12] { // slow answers, that arrive only now
+			p.good()
+		}
+		for _, p := range old[12:23] {
+			p.bad(false)
+		}
+		if c.wait("d") > 0 {
+			t.Error("11 failures and 12 answers opened the circuit")
+		}
+		old[23].bad(false)
+		if c.wait("d") == 0 {
+			t.Error("12 failures and 12 answers did not open the circuit")
+		}
+	})
+}
+
+// A quick failure is compared with everything that is known, so with calls that ended
+// after a long time too.
+func TestAQuickFailureAfterLateOnesDoesNotStandAlone(t *testing.T) {
+	for name, late := range map[string]struct{ answers, failures int }{"mostly answers": {60, 20}, "only broken streams": {0, 15}} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c := quietCircuits()
+				var old []*permit
+				for range late.answers + late.failures {
+					p, _ := c.enter("d", false)
+					old = append(old, p)
+				}
+				time.Sleep(time.Minute)
+				for range 20 {
+					call(c, true)
+				}
+				for i, p := range old {
+					if i < late.answers {
+						p.good()
+					} else {
+						p.bad(false)
+					}
+				}
+				call(c, false)
+				if c.wait("d") > 0 {
+					t.Error("one quick failure opened a circuit that works")
+				}
+			})
+		})
+	}
+}
+
+func TestLateAnswersOfAnOldTimeDoNotHideAnOutage(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := quietCircuits()
+		var old []*permit
+		for range 100 {
+			p, _ := c.enter("d", false)
+			old = append(old, p)
+		}
+		time.Sleep(time.Minute)
+		for _, p := range old {
+			p.good()
+		}
+		p, _ := c.enter("d", false)
+		p.bad(true)
+		time.Sleep(c.wait("d"))
+		for range goodProbes {
+			call(c, true)
+		}
+		for range fewestCalls {
+			call(c, false)
+		}
+		if c.wait("d") == 0 {
+			t.Error("answers from before the circuit opened hid the new outage")
+		}
+	})
+}
+
+// Up to the length of the window, calls that still wait count as calls.
+func TestAFailureInsideTheWindowIsComparedWithCallsOnTheirWay(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := quietCircuits()
+		var calls []*permit
+		for range 40 {
+			p, _ := c.enter("d", false)
+			calls = append(calls, p)
+		}
+		time.Sleep(circuitSlots*slotLength - slotLength)
+		for _, p := range calls[:fewestCalls] {
+			p.bad(false)
+		}
+		if c.wait("d") > 0 {
+			t.Error("10 failures opened the circuit, while 30 calls were on their way")
+		}
+	})
+}
+
 func TestACallThatWasNeverMadeCostsNoBudget(t *testing.T) {
 	c := quietCircuits()
 	for range 50 {

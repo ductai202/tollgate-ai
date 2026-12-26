@@ -55,8 +55,9 @@ type circuit struct {
 	generation int
 }
 
-// slot counts what happened in 5 seconds.
-type slot struct{ number, calls, failures, requests, retries int }
+// slot counts what happened in 5 seconds. A call counts when it starts, an answer and
+// a failure when they arrive. late are those whose call is no longer in the window.
+type slot struct{ number, calls, answers, failures, late, requests, retries int }
 
 func newCircuits(logger *slog.Logger) *circuits {
 	return &circuits{logger: logger, start: time.Now(), all: map[string]*circuit{}}
@@ -157,7 +158,9 @@ func (c *circuits) sum(k *circuit, slots int) slot {
 	for _, s := range k.slots {
 		if s.number > current-slots {
 			total.calls += s.calls
+			total.answers += s.answers
 			total.failures += s.failures
+			total.late += s.late
 			total.requests += s.requests
 			total.retries += s.retries
 		}
@@ -172,6 +175,9 @@ func (p *permit) sent() {
 	p.made = true
 }
 
+// late says that the call began before the window.
+func (p *permit) late(now *slot) bool { return p.slot <= now.number-circuitSlots }
+
 // good says that the deployment works: it gave its first output, or a whole answer.
 // The next probe need not wait for the end of a long stream.
 func (p *permit) good() {
@@ -180,6 +186,11 @@ func (p *permit) good() {
 	closed := false
 	if !p.worked && p.generation == k.generation {
 		p.worked = true
+		now := c.now(k)
+		now.answers++
+		if p.late(now) {
+			now.late++
+		}
 		if !k.until.IsZero() {
 			p.makeRoom()
 			k.passed++
@@ -207,11 +218,18 @@ func (p *permit) bad(hopeless bool) {
 	p.failed = true
 	now := c.now(k)
 	now.failures++
-	if p.slot <= now.number-circuitSlots { // a long stream. Its call is no longer in the window
-		now.calls++
+	late := p.late(now)
+	if late {
+		now.late++
 	}
 	lately := c.sum(k, circuitSlots)
-	if !hopeless && k.until.IsZero() && (lately.calls < fewestCalls || 2*lately.failures < lately.calls) {
+	calls := lately.calls + lately.late
+	if late {
+		// It took longer than the window, so the window is full of calls that nobody knows
+		// anything about yet. They would hide a provider that has gone silent.
+		calls = lately.answers + lately.failures
+	}
+	if !hopeless && k.until.IsZero() && (calls < fewestCalls || 2*lately.failures < calls) {
 		c.mu.Unlock()
 		return
 	}
@@ -222,7 +240,7 @@ func (p *permit) bad(hopeless bool) {
 	k.restart()
 	c.mu.Unlock()
 	c.logger.Warn("circuit opened", "deployment", p.deployment, "for_ms", cooldown.Milliseconds(),
-		"calls", lately.calls, "failures", lately.failures, "account_refused", hopeless)
+		"calls", calls, "failures", lately.failures, "account_refused", hopeless)
 }
 
 func (k *circuit) close() {
@@ -235,7 +253,8 @@ func (k *circuit) restart() {
 	k.generation++
 	k.passed, k.probe = 0, nil
 	for i := range k.slots {
-		k.slots[i].calls, k.slots[i].failures = 0, 0
+		s := &k.slots[i]
+		s.calls, s.answers, s.failures, s.late = 0, 0, 0, 0
 	}
 }
 

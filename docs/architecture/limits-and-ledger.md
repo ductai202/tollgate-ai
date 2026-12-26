@@ -111,7 +111,7 @@ The ledger has no foreign keys to tenants or keys: what was spent must be stored
 | A gateway is killed | Its attempts pass their end. Any gateway sweeps them, and charges the estimate as `uncertain_hold` with the outcome `gateway_lost` (FS-13) |
 | The gateway was only slow, and closes after the sweep | The difference is written as an `adjustment` (FS-20) |
 | Redis is empty | Nobody is admitted until the control plane has rebuilt the counters from the ledger (FS-15) |
-| Redis lost its last writes | The regular comparison repairs the counters (FS-16) |
+| Redis lost its last writes | The regular comparison repairs the counters (FS-16). Charges that were not yet in the ledger are lost, so those of about the last second |
 | PostgreSQL is down | Events wait in the stream. At 100,000 of them, admission stops (FS-19) |
 | An outcome stays unknown | The estimate stays charged until a platform administrator corrects it, with a reason **(developer)** |
 

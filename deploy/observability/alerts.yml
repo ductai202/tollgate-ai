@@ -56,6 +56,20 @@ groups:
           summary: More than 2 percent of requests fail because of the gateway.
           runbook: docs/runbooks/gateway-errors.md
 
+      # Clients see that a provider did not work, and no fallback helped. Mostly the provider's
+      # fault, but a missing credential or bad requests of a client look the same.
+      # A circuit cannot show this. With a fallback it is open while clients are fine.
+      - alert: ProviderErrors
+        expr: |
+          sum(rate(tollgate_requests_total{error_code=~"provider_error|provider_outcome_unknown|no_healthy_deployment|stream_interrupted|deadline_exceeded"}[2m]))
+          / sum(rate(tollgate_requests_total[2m]))
+          > 0.1
+        for: 5m
+        labels: { severity: page }
+        annotations:
+          summary: More than 10 percent of requests fail because of a provider.
+          runbook: docs/runbooks/provider-errors.md
+
       - alert: GatewayOverhead
         expr: histogram_quantile(0.99, sum by (le) (rate(tollgate_overhead_seconds_bucket[5m]))) > 0.05
         for: 10m

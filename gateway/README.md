@@ -89,9 +89,13 @@ The log line of each request has a `route`: the usable deployments in the order 
 
 ## Why is a deployment not used?
 
-If half of at least 10 calls in 30 seconds fail, the gateway stops calling the deployment for a while. It stops at once if the account has no funds, or if the provider refuses the credential. The log says `circuit opened`, with the counts and the time, and later `circuit closed`. Each gateway decides for itself, and a restart forgets it. The numbers are in the [design](../docs/architecture/routing-and-resilience.md#6c-staying-away-from-what-is-broken).
+If half of at least 10 calls in 30 seconds fail, or 10 streams within 30 seconds give up after 60 seconds of silence, the gateway stops calling the deployment for a while. It stops at once if the account has no funds, or if the provider refuses the credential. The log says `circuit opened`, with the counts and the time, and later `circuit closed`. Each gateway decides for itself, and a restart forgets it. The numbers are in the [design](../docs/architecture/routing-and-resilience.md#6c-staying-away-from-what-is-broken).
 
 After you repair an account or a credential, the gateway finds out by itself in 2 to 3 minutes at most.
+
+## Stop or replace a gateway
+
+On `SIGTERM` the gateway takes no new requests, and lets the running ones end for 25 seconds. A stream that is still open then gets the error `stream_interrupted`. Closing the last reservations can take a few seconds more. **Give it 40 seconds before it is killed.** Docker waits only 10 by default, and then clients see a stream that just stops. The Compose files here set `stop_grace_period: 40s`.
 
 ## Metrics
 

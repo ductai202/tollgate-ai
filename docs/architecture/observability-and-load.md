@@ -76,6 +76,7 @@ By default a deployment keeps 10% of the traces, chosen by trace ID, set with th
 | Alert | Fires when | Matters because |
 | --- | --- | --- |
 | Gateway errors | More than 2% of requests fail through our fault, for 5 minutes | Clients see it |
+| Provider errors | More than 10% of requests fail because of a provider, for 5 minutes | Clients see it, and no fallback helps. Added after the first incident of 7b |
 | Overhead | p99 above 50 ms for 10 minutes | Something is overloaded |
 | Circuit open | Longer than 5 minutes, probes included, while calls still fail | Traffic runs on the fallback |
 | No admission | Redis cannot be asked for 1 minute | Nobody is served |

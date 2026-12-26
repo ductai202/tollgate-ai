@@ -8,7 +8,6 @@ import (
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
-	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/ductai202/tollgate-ai/gateway/internal/admission"
@@ -45,11 +44,11 @@ func (ex *exchange) admit(at *attempt) *api.Error {
 	}
 	refuse := func(reason string) {
 		span.SetAttributes(attribute.String("tollgate.refused", reason))
-		ex.server.metrics.refused.Add(ctx, 1, metric.WithAttributes(attribute.String("reason", reason)))
+		ex.server.metrics.refusal(ctx, reason, 1)
 	}
 	if err != nil {
 		if !left {
-			refuse("unavailable")
+			refuse(refusedUnavailable)
 		}
 		ex.note(err.Error())
 		if !errors.Is(err, admission.ErrNotAsked) {

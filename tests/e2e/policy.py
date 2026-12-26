@@ -22,7 +22,7 @@ def admin_token():
     return (text + b"." + part(hmac.new(SIGNING_KEY, text, hashlib.sha256).digest())).decode()
 
 
-def call(method, url, token=None, body=None, etag=None):
+def call(method, url, token=None, body=None, etag=None, timeout=10):
     headers = {"Content-Type": "application/json"}
     if token:
         headers["Authorization"] = "Bearer " + token
@@ -30,7 +30,7 @@ def call(method, url, token=None, body=None, etag=None):
         headers["If-Match"] = etag
     request = urllib.request.Request(url, None if body is None else json.dumps(body).encode(), headers, method=method)
     try:
-        with urllib.request.urlopen(request, timeout=10) as answer:
+        with urllib.request.urlopen(request, timeout=timeout) as answer:
             status, headers, raw = answer.status, answer.headers, answer.read()
     except urllib.error.HTTPError as error:
         status, headers, raw = error.code, error.headers, error.read()
@@ -149,6 +149,10 @@ def failures(compose, tenant, project, key, poor):
         for _ in range(3):
             assert chat(key)[0] == 200
         assert redis("XLEN", "usage-events") == ["3"]
+        started = time.time()
+        status, _, answer = call("POST", ADMIN + "/tenants", admin_token(), {"name": "Too early", "allowed_regions": ["eu"], "allowed_retention": ["zero"]}, timeout=90)
+        assert status == 503, (status, answer)
+        print(f"ok   a change is refused while PostgreSQL stands still, after {time.time() - started:.0f} s")
     finally:
         compose("unpause", "postgres")
     wait("events waited for PostgreSQL", lambda: total()["attempts"] == before + 3)
@@ -344,7 +348,8 @@ def system(*more_files):
                    TOLLGATE_REDIS_PASSWORD_FILE=str(password), TOLLGATE_REDIS_PASSWORD=password.read_text())
         files = [part for name in ("full.yaml", *more_files) for part in ("-f", str(ROOT / "deploy/compose" / name))]
 
-        def compose(*arguments, capture=False):
+        def compose(*arguments, capture=False, **settings):
+            env.update(settings)  # they stay for the next calls
             command = ["docker", "compose", *files, *arguments]
             return subprocess.run(command, env=env, check=True, text=True, encoding="utf-8", stdout=subprocess.PIPE if capture else None).stdout
 

@@ -35,6 +35,9 @@ const (
 	Backlog     Reason = "backlog"     // too many usage events wait for the ledger
 )
 
+// Reasons has all of them, for counters that begin at zero.
+var Reasons = []Reason{Revoked, Concurrency, Rate, Tokens, Budget, NotRebuilt, Backlog}
+
 // mostTokens keeps the scripts inside the whole numbers that Lua can hold.
 const mostTokens = 1e10
 

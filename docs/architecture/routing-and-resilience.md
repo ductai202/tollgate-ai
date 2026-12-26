@@ -97,11 +97,11 @@ Each gateway keeps one circuit for each deployment.
 | Then | One probe at a time. 3 successes close it, and a failure opens it again. A probe that takes longer than 30 seconds makes room for the next |
 | Forgotten | 5 minutes after its wait ended, if no probes decided it |
 
-A failure is a lost connection, 429, 403, 404, 5xx, or a timeout or break of a stream. Other 4xx, clients that leave, the deadline, and shutdown count as neither. A stream counts as a success at its first output, so a long answer does not keep a probe waiting. If it breaks later, it counts as a failure too, unless its client was so slow that the provider had to wait. Calls that are still running count as calls, so a few quick refusals in a burst do not look like an outage.
+A failure is a lost connection, 429, 403, 404, 5xx, or a timeout or break of a stream. Other 4xx, clients that leave, the deadline, and shutdown count as neither. A stream counts as a success at its first output, so a long answer does not keep a probe waiting. If it breaks later, it counts as a failure too, unless its client was so slow that the provider had to wait. Calls that are still running count as calls, so a few quick refusals in a burst do not look like an outage. A failure that took longer than the 30 seconds is different: by then, everything in the window is still waiting too. It is compared only with the calls that ended in these 30 seconds.
 
 **Retry budget.** For each deployment, second and third attempts may be at most 10% of its requests in the last minute. A minimum of 10 a minute is always allowed, so that small installations can retry. The budget belongs to the deployment that gets the attempt, also if the first attempt was somewhere else. In the `route`, such a deployment has `"refused":"retry_budget"`.
 
-The two work together. In a full outage the circuit opens after about 10 calls, and the next deployment becomes the first choice, which needs no retry. In a partial outage with less than half failing, the circuit stays closed, and only the budget helps. Then some clients see the error of the provider.
+The two work together. In a full outage with quick errors the circuit opens after about 10 calls. When a provider goes silent, it opens after 60 seconds, when the first 10 streams on a gateway give up within 30 seconds. Then the next deployment becomes the first choice, which needs no retry. In a partial outage with less than half failing, the circuit stays closed, and only the budget helps. Then some clients see the error of the provider.
 
 ## Changes to the approved design
 
@@ -133,7 +133,8 @@ The order is the opposite of Phase 5: **replace all gateways first.** An old gat
 - There is no load balancing. Equal deployments do not share the traffic, the first one gets it all.
 - During an outage with 5xx answers, a tenant's budget holds the estimates of failed attempts until a platform administrator corrects them. One request can hold up to three.
 - A request that makes the provider fail with 5xx counts against the circuit, whoever sent it. One tenant can therefore cause a switch to the next deployment for all.
-- Only a stream notices a silent provider, after 60 seconds. A request without streaming waits until its deadline, and then nothing may follow. So `retry_uncertain` does not help it against silence.
+- Only a stream notices a silent provider, after 60 seconds. A request without streaming waits until its deadline, and then nothing may follow. So `retry_uncertain` does not help it against silence. If an alias has only requests without streaming, its circuit never opens for a silent provider. The alert ProviderErrors tells about it after some of them reach the deadline of 10 minutes. If the clients leave before that, nothing tells about it.
+- A provider that sends the first token of each stream and then goes silent looks half good: each stream counts as one answer and, 60 seconds later, as one failure. If a few other calls work, the circuit stays closed.
 - Between two attempts, another request can take the freed concurrency lease. The request then ends with the error of the first attempt.
 - After a fallback inside a stream, the headers cannot change any more. `x-tollgate-warning` can then be missing.
 - A deployment that was slow is tried again after 5 minutes, by all requests that arrive before the first result.

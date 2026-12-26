@@ -1,0 +1,60 @@
+# A second gateway and a copy of Redis next to full.yaml and telemetry.yaml, for
+# tests/e2e/faults.py and incidents.py. Development only.
+x-hardened: &hardened
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+services:
+  gateway:
+    environment:
+      TOLLGATE_PROVIDER_HOSTS: 127.0.0.1:9090 127.0.0.1:9091
+
+  # The same as the first one in full.yaml, with other ports.
+  gateway-2:
+    <<: *hardened
+    build: { context: ../../gateway, target: gateway }
+    image: tollgate-gateway
+    stop_grace_period: 40s
+    environment:
+      TOLLGATE_CONTROL_PLANE_URL: http://control-plane:8080
+      TOLLGATE_CONTROL_PLANE_TOKEN_FILE: /run/secrets/gateway-token
+      TOLLGATE_ALLOW_INSECURE_CONTROL_PLANE: "true"
+      TOLLGATE_REDIS_URL: redis://redis:6379
+      TOLLGATE_REDIS_PASSWORD_FILE: /run/secrets/redis-password
+      TOLLGATE_ALLOW_INSECURE_REDIS: "true"
+      TOLLGATE_PROVIDER_HOSTS: 127.0.0.1:9090 127.0.0.1:9091
+      TOLLGATE_ALLOW_INSECURE_FAKE: "true"
+      OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: http://prometheus:9090/api/v1/otlp/v1/metrics
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://jaeger:4318/v1/traces
+      OTEL_TRACES_SAMPLER: always_on
+      OTEL_METRIC_EXPORT_INTERVAL: "5000"
+    secrets: [gateway-token, redis-password]
+    ports: ["127.0.0.1:18082:8080", "127.0.0.1:18083:8081"]
+
+  fake-provider-2:
+    <<: *hardened
+    build: { context: ../../gateway, target: fakeprovider }
+    network_mode: service:gateway-2
+
+  # Another provider for each gateway, for the time when the first one is away.
+  backup-provider:
+    <<: *hardened
+    build: { context: ../../gateway, target: fakeprovider }
+    environment: { FAKE_PROVIDER_LISTEN: "127.0.0.1:9091" }
+    network_mode: service:gateway
+
+  backup-provider-2:
+    <<: *hardened
+    build: { context: ../../gateway, target: fakeprovider }
+    environment: { FAKE_PROVIDER_LISTEN: "127.0.0.1:9091" }
+    network_mode: service:gateway-2
+
+  # It copies everything that the first Redis does. The test decides when it takes over.
+  redis-replica:
+    <<: *hardened
+    image: redis:8-alpine
+    user: redis
+    command: [sh, -c, 'p="$$(cat /run/secrets/redis-password)"; exec redis-server --save "" --dir /tmp --requirepass "$$p" --masterauth "$$p" --replicaof redis 6379']
+    tmpfs: [/tmp]
+    secrets: [redis-password]

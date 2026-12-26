@@ -63,6 +63,9 @@ services:
     <<: *hardened
     build: { context: ../../gateway, target: gateway }
     image: tollgate-gateway
+    # The gateway lets running answers end for 25 seconds, and then ends them with an
+    # error. Docker would kill it after 10, and the clients would see only a cut.
+    stop_grace_period: 40s
     environment:
       TOLLGATE_CONTROL_PLANE_URL: http://control-plane:8080
       TOLLGATE_CONTROL_PLANE_TOKEN_FILE: /run/secrets/gateway-token
