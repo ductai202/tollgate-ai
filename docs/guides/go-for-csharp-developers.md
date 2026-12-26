@@ -46,6 +46,7 @@ sequenceDiagram
 | [`provider/provider.go`](../../gateway/internal/provider/provider.go) | Translates to and from each provider's format | Strategy behind an interface |
 | [`server/upstream.go`](../../gateway/internal/server/upstream.go) | Calls the provider | A typed `HttpClient` |
 | [`server/attempts.go`](../../gateway/internal/server/attempts.go) | Tries again, or moves to the next provider | A Polly pipeline with retry and fallback |
+| [`server/circuit.go`](../../gateway/internal/server/circuit.go) | Keeps requests away from what fails | A Polly circuit breaker |
 | [`server/chat.go`](../../gateway/internal/server/chat.go) | Streaming and cancellation | A streaming endpoint |
 | [`sse/reader.go`](../../gateway/internal/sse/reader.go) | Splits bytes into events | A parser over `PipeReader` |
 
@@ -321,6 +322,22 @@ const (
 `exchange` belongs to the whole request, and `attempt` to one call. What differs between two calls, such as the credential, the usage, or the reservation, is only in `attempt`. Nothing of a failed call can leak into the next one, because the next one is a new object.
 
 **A channel that never fires.** `pause` waits for a timer, a keep-alive, or cancellation. For a request without a stream, `quiet` returns a `nil` channel. In a `select`, a `nil` channel is never ready, so that case is simply off. In C#, you would pass a `Task` that never completes to `Task.WhenAny`.
+
+### A permit that must be returned
+
+`circuits.enter` returns a `*permit`, or `nil` if the call is not allowed. In C#, the permit would be an `IDisposable` in a `using` block. In Go, a deferred call does the same:
+
+```go
+defer func() { ex.permit.leave() }()
+```
+
+Why the extra function? `defer ex.permit.leave()` would look up `ex.permit` **now**, when it is still `nil`. The function looks it up at the end, when it is the permit of the last attempt.
+
+`leave` starts with `if p == nil { return }`. In C#, a method call on `null` throws. In Go, a method with a pointer receiver runs, and can check for `nil` itself.
+
+`circuits` has one `sync.Mutex` for all deployments, like one `lock` object. Each method holds it for a few additions and never during a call, so requests do not wait for each other in practice.
+
+A permit also carries a `generation`, a number that grows when the circuit opens or closes. This is the idea of a `rowversion` column: a result that belongs to an older version is ignored.
 
 ### Background worker
 

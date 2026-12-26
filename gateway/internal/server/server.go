@@ -75,6 +75,7 @@ type Server struct {
 	traces      propagation.TextMapPropagator
 	upstream    *http.Client
 	speeds      *speeds
+	circuits    *circuits
 	public      *http.Server
 	ready       atomic.Bool
 	life        context.Context // cancelled when the drain window ends
@@ -111,6 +112,7 @@ func New(config Config, policies *policy.Store, credentials Credentials, gate Ga
 		traces:      propagation.TraceContext{},
 		upstream:    newUpstreamClient(config),
 		speeds:      newSpeeds(),
+		circuits:    newCircuits(logger),
 		settling:    make(chan struct{}, mostUnsettled),
 		doubtful:    make(chan struct{}, mostUnsettled/10),
 	}

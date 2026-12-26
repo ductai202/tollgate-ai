@@ -34,6 +34,7 @@ func (s *Server) chat(ex *exchange) {
 		return
 	}
 	ex.stream = request.Stream
+	defer func() { ex.permit.leave() }() // whatever happens, a probe makes room for the next one
 	first, apiErr := ex.choose(key, request, admission.EstimateInput(body))
 	if apiErr != nil {
 		ex.fail(outcomeRejected, apiErr)
@@ -104,6 +105,7 @@ func refusal(resp *http.Response, adapter provider.Adapter) *failure {
 	}
 	outOfFunds := adapter.OutOfFunds(resp.StatusCode, body)
 	failed := afterStatus(resp.StatusCode, errFromResponse(resp.StatusCode, resp.Header, outOfFunds), outOfFunds)
+	failed.hopeless = outOfFunds || resp.StatusCode == http.StatusUnauthorized
 	if err != nil { // it can be a spending limit
 		failed.again = elsewhere
 	}
@@ -132,6 +134,7 @@ func (ex *exchange) relay(ctx context.Context, at *attempt) *failure {
 		return broken(errProvider("The provider sent an incomplete or invalid response.", true))
 	}
 	at.measured = true
+	ex.permit.good()
 	ex.server.speeds.observe(at.deployment.ID, false, time.Since(started))
 	completion.ID, completion.Model = "chatcmpl-"+ex.requestID, ex.decision.Alias.Name
 	at.usage = completion.Usage
@@ -196,6 +199,10 @@ func (ex *exchange) receive(ctx context.Context, cancel context.CancelCauseFunc,
 // mostHeldBack bounds what waits for the first real output of a stream.
 const mostHeldBack = 64 << 10
 
+// slowWrite is when a client begins to hold up the provider. If the provider then
+// gives up, that is not its fault, and must not open the circuit for other tenants.
+const slowWrite = time.Second
+
 const keepAlive = ": keep-alive\n\n"
 
 // relayStream passes a stream on. Until the first text, tool call, refusal, or
@@ -246,6 +253,7 @@ func (ex *exchange) relayStream(ctx context.Context, cancel context.CancelCauseF
 			if chunk.HasOutput() {
 				if !at.measured {
 					at.measured = true
+					ex.permit.good()
 					ex.server.speeds.observe(at.deployment.ID, true, time.Since(called))
 				}
 				output = true
@@ -298,7 +306,11 @@ func (ex *exchange) sendEvent(event string) error {
 		header.Set("X-Accel-Buffering", "no") // stops nginx from holding events back
 		ex.committed, ex.status = true, http.StatusOK
 	}
+	started := time.Now()
 	err := ex.write([]byte(event))
+	if at := ex.current(); at != nil && time.Since(started) > slowWrite {
+		at.clientSlow = true
+	}
 	if ex.silence != nil {
 		ex.silence.Reset(ex.server.config.KeepAliveInterval)
 	}

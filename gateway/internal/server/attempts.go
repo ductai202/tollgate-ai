@@ -33,6 +33,7 @@ type attempt struct {
 	providerStatus int
 	unexecuted     bool               // the provider surely did not run the request
 	measured       bool               // the answer was timed
+	clientSlow     bool               // it did not take a part of the answer at once, so the provider had to wait
 	usage          *api.Usage         // what the provider reported at the end
 	reserved       *admission.Request // nil without limits
 	closed         bool               // the reservation has its result
@@ -52,6 +53,7 @@ type failure struct {
 	outcome   string
 	err       *api.Error // for the client, or nil if nobody is left to tell
 	again     scope
+	hopeless  bool // the account cannot make any call
 	uncertain bool // the provider may have done the work. Only the alias can allow a repeat
 }
 
@@ -84,6 +86,8 @@ func (ex *exchange) try(ctx context.Context, at *attempt) *failure {
 		attribute.String("tollgate.deployment", at.deployment.ID),
 		attribute.String("tollgate.region", at.deployment.Region),
 	))
+	ex.permit.sent()
+	var failed *failure
 	started := time.Now()
 	defer func() {
 		span.SetAttributes(attribute.Int("tollgate.provider_status", at.providerStatus))
@@ -94,10 +98,18 @@ func (ex *exchange) try(ctx context.Context, at *attempt) *failure {
 		if !at.measured {
 			ex.learnFailure(at, time.Since(started))
 		}
+		switch {
+		case at.outcome == outcomeCompleted:
+			ex.permit.good()
+		case failed != nil && failed.hopeless:
+			ex.permit.bad(true)
+		case at.isFailure():
+			ex.permit.bad(false)
+		}
+		ex.permit.leave()
 	}()
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
-	var failed *failure
 	if ex.stream {
 		failed = ex.relayStream(ctx, cancel, at)
 	} else {
@@ -110,6 +122,34 @@ func (ex *exchange) try(ctx context.Context, at *attempt) *failure {
 	return failed
 }
 
+// isFailure reports whether the circuit should know. A bad request, a client that
+// leaves, the deadline, and a shutdown are not the fault of the deployment.
+func (at *attempt) isFailure() bool {
+	if at.outcome != outcomeProviderError {
+		return at.outcome == outcomePartial && !at.clientSlow
+	}
+	switch status := at.providerStatus; status {
+	case 0, http.StatusOK, http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusTooManyRequests:
+		return true // 0 is no answer at all, and 200 one that broke
+	default:
+		return status >= http.StatusInternalServerError
+	}
+}
+
+// enter asks the circuit and the retry budget for one call of the deployment. It
+// returns why the call may not be made, or nothing.
+func (ex *exchange) enter(d *policy.Deployment) (refused string, wait time.Duration) {
+	ex.permit, wait = ex.server.circuits.enter(d.ID, ex.current() != nil)
+	switch {
+	case ex.permit != nil:
+		return "", 0
+	case wait > 0:
+		return string(policy.RuleCircuit), wait
+	default:
+		return noRetryBudget, 0
+	}
+}
+
 // prepareNext gets the next attempt ready, or returns how the request ends.
 func (ex *exchange) prepareNext(ctx context.Context, failed *failure) *failure {
 	last := ex.current()
@@ -118,7 +158,7 @@ func (ex *exchange) prepareNext(ctx context.Context, failed *failure) *failure {
 	}
 	next, wait := ex.plan.next(ex), time.Duration(0)
 	if next == nil {
-		if failed.again != anywhere {
+		if failed.again != anywhere || ex.server.circuits.wait(last.deployment.ID) > 0 {
 			return failed
 		}
 		next = &attempt{deployment: last.deployment, adapter: last.adapter, call: last.call, credential: last.credential}
@@ -131,6 +171,12 @@ func (ex *exchange) prepareNext(ctx context.Context, failed *failure) *failure {
 	ex.settle()
 	if ended := ex.pause(ctx, wait, failed); ended != nil {
 		return ended
+	}
+	if next.deployment == last.deployment { // plan.next has asked for any other
+		if refused, _ := ex.enter(next.deployment); refused != "" {
+			ex.note("not repeated: " + refused)
+			return failed
+		}
 	}
 	next.number = last.number + 1
 	if refused := ex.admit(next); refused != nil {
@@ -224,6 +270,11 @@ func (p *plan) next(ex *exchange) *attempt {
 				p.view[at.deployment.ID] = policy.Health{Off: err.Error()}
 				continue
 			}
+		}
+		if refused, wait := ex.enter(at.deployment); refused != "" { // the health has changed, or this is a retry
+			candidate.Refused = refused
+			p.view[at.deployment.ID] = policy.Health{Wait: wait}
+			continue
 		}
 		p.index++
 		return at

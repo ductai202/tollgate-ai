@@ -53,6 +53,7 @@ func TestAcceptance02ByteByByteStream(t *testing.T) {
 
 func TestAcceptance03InterruptedStreamIsNeverComplete(t *testing.T) {
 	h := start(t, options{})
+	h.forgiving = true
 	// Events: role, "a", "b", "c", finish, usage, [DONE].
 	const events = 7
 	for _, failure := range []string{"disconnect_after", "end_after", "malformed_after"} {

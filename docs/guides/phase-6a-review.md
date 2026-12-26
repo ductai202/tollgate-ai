@@ -6,7 +6,7 @@ A model name can now lead to several deployments. For each request, the gateway 
 
 ![Hard rules filter, health removes, the strategy ranks](../architecture/images/phase-6a-routing.png)
 
-The step "Health" with open circuits comes in Phase 6c.
+The step "Health" with open circuits came in [Phase 6c](phase-6c-review.md).
 
 ## Reading order
 

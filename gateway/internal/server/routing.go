@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"math/bits"
@@ -12,8 +13,11 @@ import (
 	"github.com/ductai202/tollgate-ai/gateway/internal/policy"
 )
 
-// notExpressible marks a deployment whose API has no form for this request.
-const notExpressible = "request"
+// More reasons why a deployment was left out, found after the decision.
+const (
+	notExpressible = "request" // its API has no form for this request
+	noRetryBudget  = "retry_budget"
+)
 
 // choose decides which deployments may get the request, and prepares the first attempt.
 func (ex *exchange) choose(key *policy.Key, request *api.ChatRequest, inputTokens int64) (*attempt, *api.Error) {
@@ -27,20 +31,40 @@ func (ex *exchange) choose(key *policy.Key, request *api.ChatRequest, inputToken
 	decision, err := ex.snapshot.Decide(key, request.Model, ex.plan.view, need)
 	ex.decision = decision
 	refusal, _ := errors.AsType[*policy.Refusal](err)
-	if refusal != nil && refusal.Rule != policy.RuleGateway {
+	if refusal != nil && refusal.Rule != policy.RuleGateway && refusal.Rule != policy.RuleCircuit {
 		return nil, errNoRoute(refusal, request, params)
 	}
 	if first := ex.plan.next(ex); first != nil {
 		return first, nil
 	}
-	// If one that is switched off could serve the request, then the request is not to blame.
+	return nil, ex.nobody()
+}
+
+// nobody explains why no deployment can take the request now. If one that is resting
+// or switched off could serve it, then the request is not to blame.
+func (ex *exchange) nobody() *api.Error {
+	var wait time.Duration
+	off := ""
 	for i := range ex.decision.Candidates {
-		if candidate := &ex.decision.Candidates[i]; candidate.Refused == string(policy.RuleGateway) && ex.plan.encode(ex, candidate) != nil {
-			ex.note(ex.plan.view[candidate.Deployment.ID].Off)
-			return nil, errSwitchedOff()
+		candidate := &ex.decision.Candidates[i]
+		health, rule := ex.plan.view[candidate.Deployment.ID], policy.Rule(candidate.Refused)
+		if rule != policy.RuleGateway && rule != policy.RuleCircuit || ex.plan.encode(ex, candidate) == nil {
+			continue
+		}
+		if rule == policy.RuleGateway {
+			off = cmp.Or(off, health.Off)
+		} else if wait == 0 || health.Wait < wait {
+			wait = health.Wait
 		}
 	}
-	return nil, ex.plan.refused
+	switch {
+	case wait > 0:
+		return errResting(wait)
+	case off != "":
+		ex.note(off)
+		return errSwitchedOff()
+	}
+	return ex.plan.refused
 }
 
 func errNoRoute(refusal *policy.Refusal, request *api.ChatRequest, params map[string]string) *api.Error {
@@ -66,7 +90,7 @@ func errNoRoute(refusal *policy.Refusal, request *api.ChatRequest, params map[st
 func (s *Server) view(snapshot *policy.Snapshot, key *policy.Key, request *api.ChatRequest) policy.View {
 	view := policy.View{}
 	for _, d := range snapshot.Behind(key, request.Model) {
-		view[d.ID] = policy.Health{Off: d.Unusable(s.credentials), Band: s.speeds.band(d.ID, request.Stream)}
+		view[d.ID] = policy.Health{Off: d.Unusable(s.credentials), Wait: s.circuits.wait(d.ID), Band: s.speeds.band(d.ID, request.Stream)}
 	}
 	return view
 }

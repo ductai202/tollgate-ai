@@ -94,11 +94,12 @@ Each gateway keeps one circuit for each deployment.
 | Opens when | At least 10 calls in 30 seconds, and half of them failed |
 | Opens at once | Account out of funds, or credential refused (401) |
 | Stays open | 15 seconds, then twice as long each time, up to 2 minutes, plus or minus 20% |
-| Then | One probe at a time. 3 successes close it, and a failure opens it again |
+| Then | One probe at a time. 3 successes close it, and a failure opens it again. A probe that takes longer than 30 seconds makes room for the next |
+| Forgotten | 5 minutes after its wait ended, if no probes decided it |
 
-A failure is a lost connection, 429, 403, 404, 5xx, or a timeout or break of a stream. Other 4xx, clients that leave, the deadline, and shutdown count as neither.
+A failure is a lost connection, 429, 403, 404, 5xx, or a timeout or break of a stream. Other 4xx, clients that leave, the deadline, and shutdown count as neither. A stream counts as a success at its first output, so a long answer does not keep a probe waiting. If it breaks later, it counts as a failure too, unless its client was so slow that the provider had to wait. Calls that are still running count as calls, so a few quick refusals in a burst do not look like an outage.
 
-**Retry budget.** For each deployment, second and third attempts may be at most 10% of its requests in the last minute. A minimum of 10 a minute is always allowed, so that small installations can retry.
+**Retry budget.** For each deployment, second and third attempts may be at most 10% of its requests in the last minute. A minimum of 10 a minute is always allowed, so that small installations can retry. The budget belongs to the deployment that gets the attempt, also if the first attempt was somewhere else. In the `route`, such a deployment has `"refused":"retry_budget"`.
 
 The two work together. In a full outage the circuit opens after about 10 calls, and the next deployment becomes the first choice, which needs no retry. In a partial outage with less than half failing, the circuit stays closed, and only the budget helps. Then some clients see the error of the provider.
 
@@ -126,6 +127,8 @@ The order is the opposite of Phase 5: **replace all gateways first.** An old gat
 
 ## Known limits
 
+- **Some clients see an error when an outage begins.** A deployment that only serves as a fallback has few requests of its own, so it gets 10 retries a minute from each gateway. If 100 requests are running when the first deployment fails, about 90 end with an error. From then on the circuit is open, and new requests go directly to the fallback.
+- A request that will be refused by a limit can hold the place of the probe while Redis answers, at most for a second.
 - Health is not shared, so each gateway learns about an outage by itself. With few requests per gateway, a circuit may never reach 10 calls.
 - There is no load balancing. Equal deployments do not share the traffic, the first one gets it all.
 - During an outage with 5xx answers, a tenant's budget holds the estimates of failed attempts until a platform administrator corrects them. One request can hold up to three.

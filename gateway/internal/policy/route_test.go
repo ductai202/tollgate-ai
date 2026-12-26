@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // world is a valid snapshot with one key, one alias, and the given deployments.
@@ -133,6 +134,9 @@ func TestTheErrorNamesTheRuleThatLeftNothing(t *testing.T) {
 		"the gateway": {
 			view: View{"a": {Off: "first reason"}, "b": {Off: "second reason"}}, want: Refusal{Rule: RuleGateway},
 		},
+		"the circuits": {
+			view: View{"a": {Off: "no credential"}, "b": {Wait: 1}}, want: Refusal{Rule: RuleCircuit},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			test.a.ID, test.b.ID = "a", "b"
@@ -211,7 +215,7 @@ func TestNoDecisionBreaksAHardRule(t *testing.T) {
 			})
 			targets = append(targets, Target{id, 1 + random.IntN(3)})
 			if random.IntN(4) > 0 {
-				view[id] = Health{Band: random.IntN(4), Off: pick("", "", "", "off")}
+				view[id] = Health{Band: random.IntN(4), Off: pick("", "", "", "off"), Wait: time.Duration(random.IntN(4) / 3)}
 			}
 		}
 		strategy := pick("priority", "cost", "latency")
@@ -227,7 +231,7 @@ func TestNoDecisionBreaksAHardRule(t *testing.T) {
 				capable = capable && slices.Contains(d.Capabilities, c)
 			}
 			if slices.Contains(s.Tenants[0].AllowedRegions, d.Region) && slices.Contains(s.Tenants[0].AllowedRetention, d.Retention) &&
-				capable && need.Output <= d.ContextTokens && view[d.ID].Off == "" {
+				capable && need.Output <= d.ContextTokens && view[d.ID].Off == "" && view[d.ID].Wait == 0 {
 				want = append(want, target)
 			}
 		}

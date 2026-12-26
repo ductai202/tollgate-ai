@@ -24,6 +24,12 @@ func errSwitchedOff() *api.Error {
 	return &api.Error{Status: http.StatusServiceUnavailable, Type: "provider_error", Code: "no_healthy_deployment", NoRetry: true, Message: "This model is not set up on this gateway."}
 }
 
+// errResting means that every deployment that could answer has failed too often.
+func errResting(wait time.Duration) *api.Error {
+	seconds := time.Duration(math.Ceil(wait.Seconds())) * time.Second
+	return &api.Error{Status: http.StatusServiceUnavailable, Type: "provider_error", Code: "no_healthy_deployment", RetryAfter: seconds, Message: "The providers of this model are failing. Try again later."}
+}
+
 func errAdmissionUnavailable() *api.Error {
 	return &api.Error{Status: http.StatusServiceUnavailable, Type: "api_error", Code: "admission_unavailable", RetryAfter: time.Second, Message: "The gateway cannot check limits now, so it cannot accept requests."}
 }
@@ -75,7 +81,7 @@ func errProvider(message string, noRetry bool) *api.Error {
 }
 
 func errUnknownOutcome() *api.Error {
-	return &api.Error{Status: http.StatusBadGateway, Type: "provider_error", Code: "provider_outcome_unknown", NoRetry: true, Message: "The provider stopped responding. It may still have processed and billed the request."}
+	return &api.Error{Status: http.StatusBadGateway, Type: "provider_error", Code: "provider_outcome_unknown", Message: "The provider stopped responding. It may still have processed and billed the request."}
 }
 
 func errInterrupted() *api.Error {
