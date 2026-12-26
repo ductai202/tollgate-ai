@@ -2,9 +2,11 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json/v2"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -234,6 +236,18 @@ func TestProfilesOnlyOnTheirOwnAddress(t *testing.T) {
 		if status := get(t, url); status != want {
 			t.Errorf("GET %s = %d, want %d", url, status, want)
 		}
+	}
+}
+
+func TestNoProfilesWithoutAnAddress(t *testing.T) {
+	var log bytes.Buffer
+	stop, err := serveProfiles(t.Context(), "", slog.New(slog.NewTextHandler(&log, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop()
+	if log.Len() > 0 {
+		t.Errorf("profiles are served without an address: %s", log.String())
 	}
 }
 

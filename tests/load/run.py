@@ -5,7 +5,7 @@ Needs Docker with 8 CPUs, and Python. Stop other containers first: they take tim
 --quick makes everything short, to try the scripts. Its numbers go to a temporary folder and mean nothing.
 """
 
-import collections, concurrent.futures, contextlib, json, pathlib, platform, statistics, subprocess, sys, tempfile, threading, time, urllib.request
+import collections, concurrent.futures, contextlib, json, math, pathlib, platform, statistics, subprocess, sys, tempfile, threading, time, urllib.request
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "e2e"))
 from faults import redis  # noqa: E402
@@ -276,6 +276,28 @@ class Bench:
     def reached(self, target):
         return k6([target], "chat", self.key, 1, watch=False, MODE="rate", RATE=5)["results"].get("ok", 0) > 0
 
+    def revocation(self):
+        """How long does a key work after an administrator has revoked it? Other requests go on meanwhile."""
+        keys = [admin("POST", self.project + "/keys", {"name": f"revoked-{i}", "aliases": self.aliases})[0] for i in range(10 if QUICK else 200)]
+        wait("the last key works", lambda: chat(keys[-1]["token"])[0] == 200)
+        took, answered = [], []
+        with concurrent.futures.ThreadPoolExecutor() as pool:
+            load = pool.submit(k6, [GATEWAY], "chat", self.key, 60, watch=False, MODE="rate", RATE=100)
+            for key in keys:
+                assert chat(key["token"])[0] == 200, "the key must work before it is revoked"
+                began = time.perf_counter()
+                admin("POST", f"{self.project}/keys/{key['id']}/revoke", want=(200, 204))
+                answered.append(1000 * (time.perf_counter() - began))
+                while (status := chat(key["token"])[0]) == 200:
+                    time.sleep(0.01)
+                assert status == 401, status
+                took.append(1000 * (time.perf_counter() - began))
+            others = load.result()["results"]
+        at = lambda values, share: round(sorted(values)[math.ceil(share * len(values)) - 1], 1)  # noqa: E731
+        run = {"keys": len(keys), "other_requests": others, **{name: {f"p{q}": at(values, q / 100) for q in (50, 95, 99, 100)} for name, values in (("api_answered_ms", answered), ("refused_after_ms", took))}, "all_refused_after_ms": [round(t, 1) for t in took]}
+        show({k: v for k, v in run.items() if not k.startswith("all")})
+        return [run]
+
     def sizes(self):
         runs = []
         self.warm()
@@ -309,7 +331,7 @@ def show(*values):
     print("    ", *values, flush=True)
 
 
-TESTS = ("overhead", "limit", "streams", "slow_clients", "provider_faults", "outage", "slow_redis", "several_gateways", "sizes", "proxies")
+TESTS = ("overhead", "limit", "streams", "slow_clients", "provider_faults", "outage", "slow_redis", "several_gateways", "revocation", "sizes", "proxies")
 
 if __name__ == "__main__":
     names = [name for name in TESTS if name in sys.argv] or TESTS

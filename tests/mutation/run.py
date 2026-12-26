@@ -183,6 +183,7 @@ MUTATIONS = {
     "age-from-not-modified": ("INV-09", POLLER, "p.store.Confirm(current, asked)", "p.store.Confirm(current, time.Now())"),
     "keep-silent-connection": ("INV-09", POLLER, "protocols.SetHTTP1(true)", "protocols.SetHTTP2(true)"),
     "plain-http-policy": ("T-09", POLLER, '(u.Scheme != "http" || !allowInsecure)', 'u.Scheme != "http"'),
+    "profiles-always": ("INV-10", MAIN, 'if address == "" {', "if false {"),
     "start-without-secret": ("fail closed", MAIN, 'if secret == "" || ', "if "),
     "log-credential": ("INV-10", UPSTREAM, "at.adapter.Authorize(req.Header, at.credential)", 'at.adapter.Authorize(req.Header, at.credential)\n\t\ts.logger.Info("call", "credential", at.credential)'),
     "ignore-openai-error": ("INV-06", OPENAI, "if chunk.Error != nil && chunk.Error.Kind() != 'n' {", "if false {"),
