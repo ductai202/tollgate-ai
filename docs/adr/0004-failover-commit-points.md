@@ -47,7 +47,7 @@ Built in Phase 6b:
 - Each attempt has its own reservation, which is closed before the next one is admitted.
 - If any attempt had an unknown outcome, the final error tells SDKs not to repeat the request.
 
-Designed, not built. Planned for Phase 6c: the retry budget and circuit breakers of [ADR-0015](0015-circuits-and-retry-budget.md).
+Phase 6c added the retry budget and the circuit breakers of [ADR-0015](0015-circuits-and-retry-budget.md).
 
 ## Consequences
 

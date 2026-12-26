@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
+	"time"
 )
 
 // The strategies of an alias.
@@ -26,8 +27,9 @@ type Features struct {
 
 // Health is what one gateway knows about one deployment.
 type Health struct {
-	Off  string // why this gateway cannot call it, or empty
-	Band int    // how slow it was. 0 is not known
+	Off  string        // why this gateway cannot call it, or empty
+	Wait time.Duration // how long to leave it alone, because it failed
+	Band int           // how slow it was. 0 is not known
 }
 
 // View is the health of deployments by ID, at one moment.
@@ -60,6 +62,7 @@ const (
 	RuleCapability Rule = "capability"
 	RuleContext    Rule = "context"
 	RuleGateway    Rule = "gateway"
+	RuleCircuit    Rule = "circuit"
 )
 
 // Refusal is the rule that left no deployment. It is RuleRegion for retention too.
@@ -165,6 +168,9 @@ func (s *Snapshot) exclude(candidates []Candidate, tenant *Tenant, view View, ne
 	}
 	if !remaining(string(RuleGateway), func(d *Deployment) bool { return view[d.ID].Off == "" }) {
 		return &Refusal{Rule: RuleGateway}
+	}
+	if !remaining(string(RuleCircuit), func(d *Deployment) bool { return view[d.ID].Wait == 0 }) {
+		return &Refusal{Rule: RuleCircuit}
 	}
 	return nil
 }

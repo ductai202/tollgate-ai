@@ -32,15 +32,16 @@ const (
 
 // harness runs a real gateway in front of a real fake provider, over loopback.
 type harness struct {
-	t        *testing.T
-	url      string
-	addr     string
-	server   *Server
-	policies *policy.Store
-	provider *fakeprovider.Provider
-	logs     *syncBuffer
-	spans    *tracetest.InMemoryExporter
-	client   *http.Client
+	forgiving bool // forgets failures before each request, for tests that provoke many
+	t         *testing.T
+	url       string
+	addr      string
+	server    *Server
+	policies  *policy.Store
+	provider  *fakeprovider.Provider
+	logs      *syncBuffer
+	spans     *tracetest.InMemoryExporter
+	client    *http.Client
 }
 
 type syncBuffer struct {
@@ -187,6 +188,11 @@ func (h *harness) request(ctx context.Context, body string) *http.Request {
 
 func (h *harness) do(req *http.Request) *http.Response {
 	h.t.Helper()
+	if h.forgiving {
+		h.server.circuits.mu.Lock()
+		h.server.circuits.all = map[string]*circuit{}
+		h.server.circuits.mu.Unlock()
+	}
 	resp, err := h.client.Do(req)
 	if err != nil {
 		h.t.Fatal(err)

@@ -48,6 +48,7 @@ type exchange struct {
 	key                        *policy.Key
 	decision                   policy.Decision // every deployment that was considered
 	plan                       *plan
+	permit                     *permit    // of the current attempt, or of the next one
 	attempts                   []*attempt // in order. Only the last one can be open
 }
 

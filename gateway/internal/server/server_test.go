@@ -15,6 +15,7 @@ func TestProviderFailuresBeforeAnyOutput(t *testing.T) {
 		c.ProviderIdleTimeout = 150 * time.Millisecond
 		c.RequestTimeout = 400 * time.Millisecond
 	}})
+	h.forgiving = true
 	tests := map[string]struct {
 		stream       bool
 		script, code string

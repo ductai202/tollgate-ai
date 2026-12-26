@@ -79,7 +79,13 @@ The log line of each request has a `route`: the usable deployments in the order 
 
 `attempts` lists each call of a provider with its outcome. [When another one follows](../docs/architecture/routing-and-resilience.md#6b-more-than-one-attempt) depends on the failure.
 
-`refused` is `region`, `retention`, `context`, `gateway` (host not allowed, or no credential), `request` (the provider's API cannot express it), or the name of a missing capability. `latency_band` is absent if this gateway has no measurement from the last 5 minutes, and 99 if the deployment was tried but did not answer. The rules are in the [design](../docs/architecture/routing-and-resilience.md#6a-choosing-a-deployment).
+`refused` is `region`, `retention`, `context`, `gateway` (host not allowed, or no credential), `request` (the provider's API cannot express it), `circuit` (it failed too often), `retry_budget` (no more retries this minute), or the name of a missing capability. `latency_band` is absent if this gateway has no measurement from the last 5 minutes, and 99 if the deployment was tried but did not answer. The rules are in the [design](../docs/architecture/routing-and-resilience.md#6a-choosing-a-deployment).
+
+## Why is a deployment not used?
+
+If half of at least 10 calls in 30 seconds fail, the gateway stops calling the deployment for a while. It stops at once if the account has no funds, or if the provider refuses the credential. The log says `circuit opened`, with the counts and the time, and later `circuit closed`. Each gateway decides for itself, and a restart forgets it. The numbers are in the [design](../docs/architecture/routing-and-resilience.md#6c-staying-away-from-what-is-broken).
+
+After you repair an account or a credential, the gateway finds out by itself in 2 to 3 minutes at most.
 
 ## Test
 

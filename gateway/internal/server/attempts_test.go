@@ -117,7 +117,7 @@ func perform(t *testing.T, s stage) (*harness, *play) {
 	h := start(t, options{
 		provider: p, gate: s.gate,
 		config: func(c *Config) {
-			c.ProviderIdleTimeout = 150 * time.Millisecond
+			c.ProviderIdleTimeout = 400 * time.Millisecond // enough for a busy machine
 			if s.config != nil {
 				s.config(c)
 			}

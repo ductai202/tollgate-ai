@@ -34,11 +34,18 @@ Each gateway keeps, for each deployment, a circuit and a retry budget. The circu
 | Shared state | All gateways react together | Redis would decide about the health of providers, and one gateway with a bad network would close a provider for all |
 | Library | Less code to write | The rules for what counts, funds, and `retry-after` are our own. What is left is small |
 
-We accept that in a partial outage some clients see an error although another deployment would have worked.
+We accept that some clients see an error although another deployment would have worked: in a partial outage, and in the first moment of a full one, when more requests are running than the budget allows to repeat.
 
 ## Implementation
 
-Designed, not built. Planned for Phase 6c: see [Routing and Resilience](../architecture/routing-and-resilience.md#6c-staying-away-from-what-is-broken).
+Built in Phase 6c:
+
+- `circuits` in [circuit.go](../../gateway/internal/server/circuit.go) holds the state in memory, behind one lock. Calls and failures are counted in slots of 5 seconds. Each call needs a permit, which counts as a call at once, and a permit from before the last change of the circuit no longer counts.
+- `Decide` in [route.go](../../gateway/internal/policy/route.go) leaves out a deployment with an open circuit, as its last hard rule.
+- `isFailure` in [attempts.go](../../gateway/internal/server/attempts.go) decides what counts. A stream counts as a success at its first output, and can still fail later.
+- A probe that hangs keeps others out for 30 seconds at most.
+- Each opening and closing is one line in the log.
+- The rules are listed in [Routing and Resilience](../architecture/routing-and-resilience.md#6c-staying-away-from-what-is-broken).
 
 The numbers are first values, chosen without a measurement. Phase 7 tests them under load.
 

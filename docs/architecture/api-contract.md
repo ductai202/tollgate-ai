@@ -44,7 +44,7 @@ Authentication is `Authorization: Bearer tgw_<key id>_<secret>`. The key ID find
 | `x-tollgate-policy-version` | Snapshot version used |
 | `x-tollgate-max-output-tokens` | Output limit sent upstream |
 | `x-tollgate-warning` | Known degradation, for example `reasoning_not_preserved` |
-| `retry-after` | Present when waiting can help |
+| `retry-after` | Present when waiting can help. If all providers of a model are resting after failures, it is the time until the first one is tried again |
 | `x-should-retry: false` | Present when an automatic retry cannot help |
 
 A stream may fall back after its headers are sent, so the final deployment and attempt count are recorded in the log, trace, and ledger rather than in headers. Then `x-tollgate-warning` can also be missing, or belong to an earlier attempt.

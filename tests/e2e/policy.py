@@ -229,6 +229,22 @@ def routing(compose, fake, tenant, project, issued, key):
     print("ok   when a deployment failed, the next one answered")
 
 
+def circuit(compose, fake, key):
+    """The first deployment refuses the credential, so nothing but the first call goes there."""
+    price = {"price": {"input_micro_usd_per_mtok": 0, "output_micro_usd_per_mtok": 0}}
+    version = publish(fake, routed=("routed", "priority", [price | {"upstream_model": 'fake:{"status":401}'}, price]))
+    wait("the gateway has a deployment that refuses it", lambda: policy().get("version", 0) >= version)
+    for _ in range(20):
+        status, _, body = chat(key, "routed")
+        assert status == 200, body
+    lines = [json.loads(line[line.index("{"):]) for line in compose("logs", "--no-color", "gateway", capture=True).splitlines() if '"d_routed_0"' in line]
+    last = [line for line in lines if line.get("alias") == "routed"][-20:]
+    assert [len(line["attempts"]) for line in last] == [2] + [1] * 19, last
+    assert last[-1]["route"][-1] == {"deployment": "d_routed_0", "refused": "circuit"}, last[-1]
+    assert [line["account_refused"] for line in lines if line["msg"] == "circuit opened"] == [True]
+    print("ok   a deployment that refused the credential was called once in 20 requests")
+
+
 def limits(project, issued, key):
     def put(**values):
         put_limits(f"{project}/keys/{issued['id']}", **values)
@@ -291,6 +307,7 @@ def scenario(compose, private):
     limits(project, issued, key)
     poor = spending(compose, tenant, project, key)
     failures(compose, tenant, project, key, poor)
+    circuit(compose, fake, key)
     for number in range(3):  # polling alone could be lucky once, but not three times
         another, _ = admin("POST", project + "/keys", {"name": f"short-{number}", "aliases": ["chat"]})
         wait("another key calls a model", lambda: chat(another["token"])[0] == 200)
