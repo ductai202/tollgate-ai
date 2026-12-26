@@ -49,7 +49,17 @@ Then allow the aliases for a tenant, and for its keys. `POST /admin/v1/routing/v
 
 ## Revoke quickly
 
-Revoking a key, or disabling a tenant or project, reaches gateways through Redis in about a second. Set `ConnectionStrings:Redis`, for example to `127.0.0.1:6379` in Development. In any other environment it is required and must have `ssl=true`. The Redis user needs only `SET` and `DEL` on `revoked:*`, `XRANGE` and `XDEL` on `usage-events`, and the connection commands `PING`, `ECHO`, and `HELLO`.
+Revoking a key, or disabling a tenant or project, reaches gateways through Redis in about a second. Set `ConnectionStrings:Redis`, for example to `127.0.0.1:6379` in Development. In any other environment it is required and must have `ssl=true`. The Redis user needs only these rights:
+
+| Keys | Commands |
+| --- | --- |
+| `revoked:*` | `SET`, `DEL` |
+| `usage-events` | `XRANGE`, `XDEL`, `EXISTS`, `XINFO STREAM` |
+| `budget:*` | `HGET`, `HSET`, `HINCRBY`, `EXPIRE` |
+| `hydrated` | `EXISTS`, `SET` |
+| No key | `EVAL`, `TIME`, `PING`, `ECHO`, `HELLO` |
+
+Those for `budget:*` and `hydrated`, and `EVAL`, `EXISTS`, `TIME`, and `XINFO`, are new in Phase 5c. **Add them before the update.** Without them no usage reaches the ledger, and the log says so.
 
 Without Redis, or while it is down, revocations reach gateways only with the next snapshot. The messages wait in the table `outbox`, and the log says so.
 
@@ -66,6 +76,23 @@ A worker moves usage events from Redis to the ledger. Without Redis, or while Po
 ```sql
 SELECT stream_id, reason, fields FROM usage_rejects ORDER BY recorded_at;
 ```
+
+## Correct a cost
+
+An attempt with an unknown outcome is charged with its estimate until a platform administrator corrects it.
+
+1. Read `GET /admin/v1/tenants/{tenant}/usage/uncertain`, and find the real cost, for example on the provider's invoice.
+2. Send `POST /admin/v1/tenants/{tenant}/usage/corrections` with `{"request_id": "...", "attempt_no": 1, "cost_micro_usd": 1200, "reason": "..."}`. The cost is the right total, not a difference.
+
+Any other charged attempt can be corrected too. The ledger keeps the old entry and gets one more. The budget follows within about a minute, if the attempt belongs to the current month. An attempt with the outcome `gateway_lost` answers 409 for 24 hours, because its gateway may still come back with the real cost.
+
+## When Redis loses its data
+
+There is nothing to do. Gateways admit nobody while the key `hydrated` is missing. The control plane notices it within a second, writes the budget counters again from the ledger, and the revocations of the last 24 hours, and sets `hydrated`. If many events wait, it stores them first. While PostgreSQL is down it cannot rebuild, and admission stays closed.
+
+Every minute it also compares the counters with the ledger. "budget counters did not match the ledger" in the log means that Redis lost some writes, unless someone corrected a cost in the last minute. The counters are already repaired then.
+
+"usage events wait in Redis" means that the ledger is behind, usually because PostgreSQL is down. At 100,000 events, gateways admit no more requests.
 
 ## Connect a gateway
 

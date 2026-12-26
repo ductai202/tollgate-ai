@@ -40,11 +40,22 @@ func main() {
 func run(ctx context.Context, getenv func(string) string, output io.Writer) error {
 	logger := slog.New(slog.NewJSONHandler(output, nil))
 	credentials := credentialsIn(getenv("TOLLGATE_CREDENTIALS_DIR"))
-	gate, disconnect, err := counters(getenv)
+	limits, err := counters(getenv)
 	if err != nil {
 		return err
 	}
-	defer disconnect()
+	var gate server.Gate // stays nil without Redis. A nil *admission.Redis in it would not be nil
+	if limits != nil {
+		gate = limits
+		sweeping, stopSweeping := context.WithCancel(context.Background())
+		swept := make(chan struct{})
+		go func() { defer close(swept); limits.KeepSweeping(sweeping, logger) }()
+		defer func() {
+			stopSweeping()
+			<-swept
+			_ = limits.Disconnect()
+		}()
+	}
 	store, poller, err := policySource(getenv, credentials, gate != nil, logger)
 	if err != nil {
 		return err
@@ -96,30 +107,42 @@ func run(ctx context.Context, getenv func(string) string, output io.Writer) erro
 	return err
 }
 
-// counters connects to the limits that all gateways share. The gate is nil
+// counters connects to the limits that all gateways share. The result is nil
 // without Redis, which only works with a snapshot file that has no limits.
-func counters(getenv func(string) string) (server.Gate, func(), error) {
+func counters(getenv func(string) string) (*admission.Redis, error) {
 	address := getenv("TOLLGATE_REDIS_URL")
 	if address == "" {
-		return nil, func() {}, nil
+		return nil, nil
 	}
-	insecure, err := flag(getenv, "TOLLGATE_ALLOW_INSECURE_REDIS")
+	options, err := counterOptions(getenv)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	var password func() (string, error)
+	limits, err := admission.Connect(address, options)
+	if err != nil {
+		return nil, fmt.Errorf("TOLLGATE_REDIS_URL: %w", err)
+	}
+	return limits, nil
+}
+
+func counterOptions(getenv func(string) string) (admission.Options, error) {
+	var options admission.Options
+	var err error
+	if options.Insecure, err = flag(getenv, "TOLLGATE_ALLOW_INSECURE_REDIS"); err != nil {
+		return options, err
+	}
 	if path := getenv("TOLLGATE_REDIS_PASSWORD_FILE"); path != "" {
-		password = func() (string, error) { return readSecret(path) }
-		if _, err := password(); err != nil {
-			return nil, nil, fmt.Errorf("TOLLGATE_REDIS_PASSWORD_FILE: %w", err)
+		options.Password = func() (string, error) { return readSecret(path) }
+		if _, err := options.Password(); err != nil {
+			return options, fmt.Errorf("TOLLGATE_REDIS_PASSWORD_FILE: %w", err)
 		}
 	}
+	// Only a control plane rebuilds the counters, and reads the usage events.
+	options.Rebuilt = getenv("TOLLGATE_CONTROL_PLANE_URL") != ""
+	options.NoLedger = !options.Rebuilt
 	const margin = time.Minute // for closing a reservation after the request
-	gate, err := admission.Connect(address, insecure, password, server.DefaultConfig().RequestTimeout+margin)
-	if err != nil {
-		return nil, nil, fmt.Errorf("TOLLGATE_REDIS_URL: %w", err)
-	}
-	return gate, func() { _ = gate.Disconnect() }, nil
+	options.Lease = server.DefaultConfig().RequestTimeout + margin
+	return options, nil
 }
 
 // policySource gives the gateway its policy: from a control plane, or from one

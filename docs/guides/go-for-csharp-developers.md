@@ -325,7 +325,30 @@ The scripts share a function in `month.lua`. Go joins the texts with `monthSourc
 
 **An interface at the place of use.** `server` defines `Gate` with the two methods it needs. `admission.Redis` never mentions it, and still fits. The tests put a `scriptedGate` there. In C#, `RedisGate` would have to say `: IGate`.
 
-There is a trap: a `nil` pointer inside an interface is not equal to `nil`. That is why `counters` in `main.go` returns a plain `nil` and not an empty `*admission.Redis`.
+There is a trap: a `nil` pointer inside an interface is not equal to `nil`. An interface value holds a type and a pointer, and it is `nil` only if both are missing. That is why `run` in `main.go` first checks `limits != nil`, and only then puts it into `gate`:
+
+```go
+var gate server.Gate
+if limits != nil {
+    gate = limits
+}
+```
+
+With `var gate server.Gate = limits`, the check `gate != nil` would be true without Redis, and the first request would crash. C# has no such case.
+
+### A background worker
+
+`KeepSweeping` in [`admission.go`](../../gateway/internal/admission/admission.go) is what a `BackgroundService` is in C#: a loop with a pause, until it is told to stop.
+
+```go
+select {
+case <-ctx.Done():
+    return
+case <-time.After(pause):
+}
+```
+
+This is `await Task.Delay(pause, stoppingToken)`. Go has no host that starts and stops workers, so `run` does it: `go func()` starts the loop, `stopSweeping()` cancels its context, and `<-swept` waits until the goroutine closed that channel. `defer` runs these steps in the reverse order of their lines in the file, so the connection to Redis closes only after everything that uses it has ended.
 
 ### Work that outlives the request
 

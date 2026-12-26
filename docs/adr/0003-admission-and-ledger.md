@@ -41,15 +41,16 @@ Limits must hold across replicas with low latency. Usage must be durable and aud
 
 ## Implementation
 
-Built in Phase 5a and 5b: rates, concurrency, budgets, and the ledger.
+Built in Phase 5: rates and concurrency (5a), budgets and the ledger (5b), and recovery (5c).
 
 - [admit.lua](../../gateway/internal/admission/admit.lua) checks revocation, concurrency, request rate, token rate, and monthly budgets at three scopes, then reserves for the attempt. [close.lua](../../gateway/internal/admission/close.lua) replaces the estimate by the real tokens and cost, and adds one event to the stream `usage-events`. It does this once for each attempt.
 - `admit` and `settle` in [reserve.go](../../gateway/internal/server/reserve.go) call them around the provider call. Without an answer from Redis within a second, the client gets 503.
 - [UsageRecorder.cs](../../control-plane/src/ControlPlane/Usage/UsageRecorder.cs) moves the events to `usage_entries`. The database allows one charge per attempt.
 
-Designed, not built:
+- `Sweep` in [admission.go](../../gateway/internal/admission/admission.go) closes the attempts of a lost gateway, at their full estimate. A late close corrects them.
+- After it has emptied the stream, the recorder compares the counters with the ledger, every minute, and at once if the mark `hydrated` is missing. Without that mark, or with 100,000 waiting events, admission stops.
 
-- **Phase 5c:** the `hydrated` marker that blocks admission, the sweeper for stale reservations, and rebuilding. See [Limits, budgets, and ledger](../architecture/limits-and-ledger.md).
+The details, and what can still be lost, are in [Limits, budgets, and ledger](../architecture/limits-and-ledger.md#5c-when-things-break).
 
 ## Consequences
 

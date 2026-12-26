@@ -22,6 +22,9 @@ func newUpstreamClient(config Config) *http.Client {
 			DialContext:         (&net.Dialer{Timeout: config.ConnectTimeout, KeepAlive: 15 * time.Second}).DialContext,
 			TLSHandshakeTimeout: config.ConnectTimeout,
 			ForceAttemptHTTP2:   true,
+			// With HTTP/2, all requests share a connection. Without a check, one that died
+			// silently would keep taking new requests until the operating system notices.
+			HTTP2:               &http.HTTP2Config{SendPingTimeout: config.ProviderPing, PingTimeout: config.ProviderPing},
 			MaxIdleConnsPerHost: 256,
 			IdleConnTimeout:     90 * time.Second,
 		},

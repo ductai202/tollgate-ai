@@ -475,7 +475,7 @@ func TestGatewaysShareOneConcurrencyLimit(t *testing.T) {
 		w.WriteHeader(http.StatusBadRequest)
 	})
 	for range 4 {
-		gate, err := admission.Connect(address, true, nil, time.Minute)
+		gate, err := admission.Connect(address, admission.Options{Insecure: true, Lease: time.Minute})
 		if err != nil {
 			t.Fatal(err)
 		}

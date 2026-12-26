@@ -9,7 +9,7 @@ namespace Tollgate.ControlPlane.Usage;
 
 /// <summary>
 /// The estimated cost is the part whose basis is <c>estimated</c>. The uncertain cost is what was charged for attempts
-/// with an unknown outcome, before any correction.
+/// with an unknown outcome, before any correction. So both can be higher than the total, after a correction to a lower cost.
 /// </summary>
 public record UsageSum(long Requests, long Attempts, long InputTokens, long OutputTokens, long CostMicroUsd,
     long EstimatedCostMicroUsd, long UncertainCostMicroUsd);

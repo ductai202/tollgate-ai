@@ -39,6 +39,8 @@ public sealed class AccessTests(PostgresServer server)
         [$"GET {K}/limits"] = ("viewer", null),
         [$"PUT {K}/limits"] = ("admin", new { rpm = 10 }),
         [$"GET {T}/usage"] = ("viewer", null),
+        [$"GET {T}/usage/uncertain"] = ("platform", null),
+        [$"POST {T}/usage/corrections"] = ("platform", null),
         [$"GET {T}/audit-events"] = ("admin", null),
         ["GET /audit-events"] = ("platform", null),
         ["GET /routing/draft"] = ("platform", null),
@@ -114,6 +116,12 @@ public sealed class AccessTests(PostgresServer server)
             .Replace("{project}", inner.Project, StringComparison.Ordinal)
             .Replace("{member}", inner.Member, StringComparison.Ordinal)
             .Replace("{key}", inner.Key, StringComparison.Ordinal);
+        if (operation.EndsWith("/corrections", StringComparison.Ordinal))
+        {
+            var request = "req_" + Guid.NewGuid().ToString("N");
+            await Ledger.AddAsync(server.AdminConnection, inner.Tenant, request, 5);
+            return await client.SendAsync(method, path, new { request_id = request, attempt_no = 1, cost_micro_usd = 4, reason = "Invoice" });
+        }
         var body = operation == "POST /tenants"
             ? new { name = World.Unique("Tenant"), allowed_regions = new[] { "eu" }, allowed_retention = new[] { "zero" } }
             : Operations[operation].Body;

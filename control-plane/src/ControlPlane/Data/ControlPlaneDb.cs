@@ -71,6 +71,18 @@ public sealed class ControlPlaneDb(DbContextOptions<ControlPlaneDb> options) : D
             $"SELECT set_config('app.ledger', 'on', true), set_config('idle_in_transaction_session_timeout', '30s', true)", cancel);
     }
 
+    /// <summary>
+    /// Saves an entry of the ledger with its audit event. Only this save may add to the ledger, and not the rest of the
+    /// transaction. If it fails, the transaction cannot go on anyway.
+    /// </summary>
+    public async Task SaveToLedgerAsync(CancellationToken cancel)
+    {
+        RequireTransaction();
+        await Database.ExecuteSqlAsync($"SELECT set_config('app.ledger', 'on', true)", cancel);
+        await SaveChangesAsync(cancel);
+        await Database.ExecuteSqlAsync($"SELECT set_config('app.ledger', '', true)", cancel);
+    }
+
     /// <summary>Takes a lock that ends with the transaction. False if someone else has it.</summary>
     public async Task<bool> TryLockAsync(long id, CancellationToken cancel)
     {

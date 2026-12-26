@@ -48,8 +48,8 @@ def admin(method, path, body=None, etag=None, want=(200, 201)):
     return answer, headers.get("ETag")
 
 
-def chat(key, model="chat"):
-    return call("POST", GATEWAY + "/chat/completions", key, {"model": model, "messages": [{"role": "user", "content": "hi"}]})
+def chat(key, model="chat", text="hi"):
+    return call("POST", GATEWAY + "/chat/completions", key, {"model": model, "messages": [{"role": "user", "content": text}]})
 
 
 def wait(what, check, seconds=30):
@@ -121,6 +121,75 @@ def spending(compose, tenant, project, key):
         answer = report(group)
         assert sum(g["cost_micro_usd"] for g in answer["groups"]) == answer["total"]["cost_micro_usd"] > 0, answer
     print("ok   every report has the same sum")
+    return issued["token"]
+
+
+def failures(compose, tenant, project, key, poor):
+    """Kills or stops one part at a time. `poor` is a key that has used up its budget."""
+    def redis(*command):
+        script = 'REDISCLI_AUTH="$(cat /run/secrets/redis-password)" exec redis-cli "$@"'
+        return compose("exec", "-T", "redis", "sh", "-c", script, "sh", *command, capture=True).split()
+
+    def total():
+        return admin("GET", tenant + "/usage")[0]["total"]
+
+    wait("no event waits", lambda: redis("XLEN", "usage-events") == ["0"])
+    before = total()["attempts"]
+    compose("pause", "postgres")
+    try:
+        for _ in range(3):
+            assert chat(key)[0] == 200
+        assert redis("XLEN", "usage-events") == ["3"]
+    finally:
+        compose("unpause", "postgres")
+    wait("events waited for PostgreSQL", lambda: total()["attempts"] == before + 3)
+
+    with concurrent.futures.ThreadPoolExecutor(1) as pool:
+        lost = pool.submit(chat, key, text='fake:{"text":"late","first_delay_ms":9000}')
+        wait("a slow request is running", lambda: redis("ZCARD", "reservations:expiry") == ["1"])
+        compose("kill", "gateway")
+        assert lost.result()[0] == 0
+    [name] = redis("ZRANGE", "reservations:expiry", "0", "-1")
+    redis("ZADD", "reservations:expiry", "XX", "1", name)  # instead of waiting for 11 minutes
+    compose("up", "--detach", "--force-recreate", "--no-deps", "gateway", "fake-provider")
+    uncertain = tenant + "/usage/uncertain"
+    wait("another gateway charges the lost request", lambda: len(admin("GET", uncertain)[0]["items"]) == 1, 60)
+    [entry] = admin("GET", uncertain)[0]["items"]
+    assert entry["outcome"] == "gateway_lost" and entry["cost_micro_usd"] > 100, entry
+    correction = {"request_id": entry["request_id"], "attempt_no": 1, "cost_micro_usd": 1, "reason": "Checked the invoice"}
+    admin("POST", tenant + "/usage/corrections", correction, want=(409,))  # the gateway could still come back
+    print("ok   a lost request cannot be corrected on the first day")
+
+    another, _ = admin("POST", project + "/keys", {"name": "revoked-before-the-loss", "aliases": ["chat"]})
+    wait("another key calls a model", lambda: chat(another["token"])[0] == 200)
+    admin("POST", f"{project}/keys/{another['id']}/revoke")
+    wait("it is revoked", lambda: chat(another["token"])[0] == 401)
+    spent = total()["cost_micro_usd"]
+    compose("stop", "redis")
+    wait("without Redis nobody is admitted", lambda: code(chat(key)) == (503, "admission_unavailable"))
+    compose("stop", "control-plane")  # so that nobody can rebuild the counters yet
+    compose("start", "redis")
+    wait("Redis is back, and empty", lambda: redis("DBSIZE") == ["0"])
+    for _ in range(20):
+        assert code(chat(key)) == (503, "admission_unavailable")
+        time.sleep(0.1)
+    print("ok   nobody is admitted before the counters are rebuilt")
+    compose("start", "control-plane")
+    answers = []
+
+    def back():
+        assert chat(another["token"])[0] in (0, 401, 503)
+        answers.append(code(chat(poor)))
+        return chat(key)[0] == 200
+
+    wait("requests pass again", back)
+    assert set(answers) <= {(503, "admission_unavailable"), (429, "budget_exceeded")}, set(answers)
+    assert code(chat(poor)) == (429, "budget_exceeded") and chat(another["token"])[0] == 401
+    tenant_id = tenant.rsplit("/", 1)[1]
+    month = time.strftime("%Y%m", time.gmtime())
+    wait("the counter is the sum of the ledger", lambda: redis("HGET", f"budget:tenant:{tenant_id}:{month}", "spent") == [str(total()["cost_micro_usd"])])
+    assert total()["cost_micro_usd"] > spent
+    print("ok   a budget that was used up is still used up after Redis lost everything")
 
 
 def limits(project, issued, key):
@@ -181,7 +250,8 @@ def scenario(compose, private):
     wait("policy is fresh again", lambda: policy().get("freshness") == "fresh")
 
     limits(project, issued, key)
-    spending(compose, tenant, project, key)
+    poor = spending(compose, tenant, project, key)
+    failures(compose, tenant, project, key, poor)
     for number in range(3):  # polling alone could be lucky once, but not three times
         another, _ = admin("POST", project + "/keys", {"name": f"short-{number}", "aliases": ["chat"]})
         wait("another key calls a model", lambda: chat(another["token"])[0] == 200)
@@ -192,11 +262,6 @@ def scenario(compose, private):
     wait("a disabled tenant stops within 2 s", lambda: chat(key)[0] == 401, 2)
     edit(tenant, {"status": "active"})
     wait("an enabled tenant works again", lambda: chat(key)[0] == 200)
-
-    compose("stop", "redis")
-    wait("without Redis nobody is admitted", lambda: code(chat(key)) == (503, "admission_unavailable"))
-    compose("start", "redis")
-    wait("requests pass again", lambda: chat(key)[0] == 200)
 
     admin("POST", f"{project}/keys/{issued['id']}/revoke")
     wait("the first key stops within 2 s", lambda: chat(key)[0] == 401, 2)

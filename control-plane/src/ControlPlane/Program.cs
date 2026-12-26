@@ -103,6 +103,7 @@ admin.MapLimits();
 admin.MapRouting();
 admin.MapAudit();
 admin.MapUsage();
+admin.MapCorrections();
 
 app.Run();
 

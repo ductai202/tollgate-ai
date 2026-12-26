@@ -24,6 +24,7 @@ type Config struct {
 	RequestTimeout      time.Duration // whole request, including streaming
 	BodyTimeout         time.Duration // receiving the request body
 	ConnectTimeout      time.Duration // reaching the provider
+	ProviderPing        time.Duration // silence on a connection to the provider before it is checked, and the wait for the answer
 	ProviderIdleTimeout time.Duration // silence from the provider while streaming
 	KeepAliveInterval   time.Duration // silence toward the client before a comment
 	WriteTimeout        time.Duration // one write to the client
@@ -41,6 +42,7 @@ func DefaultConfig() Config {
 		RequestTimeout:      10 * time.Minute,
 		BodyTimeout:         30 * time.Second,
 		ConnectTimeout:      3 * time.Second,
+		ProviderPing:        15 * time.Second,
 		ProviderIdleTimeout: 60 * time.Second,
 		KeepAliveInterval:   10 * time.Second,
 		WriteTimeout:        30 * time.Second,

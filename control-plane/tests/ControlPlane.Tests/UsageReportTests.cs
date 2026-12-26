@@ -127,9 +127,9 @@ public static class Ledger
 
     public static Task AddAsync(string connection, string tenant, string request, long cost, string kind = "settlement", string basis = "provider_reported",
         int attempt = 1, int sequence = 0, string month = "202612", string at = "2026-12-05T10:00:00Z", string project = "p_1", string key = "k_1",
-        string alias = "chat", string deployment = "d_1", long input = 10, long output = 100) =>
+        string alias = "chat", string deployment = "d_1", long input = 10, long output = 100, string outcome = "completed", string recorded = "now()") =>
         Sql.RunAsync(connection, Insert($"""
-            VALUES ('{tenant}', '{project}', '{key}', '{request}', {attempt}, '{kind}', {sequence}, '{basis}', 'completed', '{alias}', '{deployment}', 1, 1,
-                {input}, {output}, {input}, {output}, {cost}, '{month}', '{at}', now())
+            VALUES ('{tenant}', '{project}', '{key}', '{request}', {attempt}, '{kind}', {sequence}, '{basis}', '{outcome}', '{alias}', '{deployment}', 1, 1,
+                {input}, {output}, {input}, {output}, {cost}, '{month}', '{at}', {recorded})
             """));
 }
