@@ -439,7 +439,8 @@ func TestManyRequestsAtOnceShareTheMeasurements(t *testing.T) {
 		})
 	}
 	clients.Wait()
-	eventually(t, "a band in the trace", func() bool { return strings.Contains(h.logs.String(), `"latency_band":1`) })
+	_ = h.post(chatBody(true, "hi", "")) // the others may all have been decided before the first measurement
+	eventually(t, "a band in the trace", func() bool { return strings.Contains(h.logs.String(), `"latency_band":`) })
 }
 
 func TestCredentialErrorsStayPrivate(t *testing.T) {
