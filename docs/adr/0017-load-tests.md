@@ -40,7 +40,15 @@ A laptop has other programs and gets warm. We accept less exact numbers, repeat 
 
 ## Implementation
 
-Only designed, for Phase 7c. The tests are in [Observability, Faults, and Load](../architecture/observability-and-load.md#7c-load).
+- [`run.py`](../../tests/load/run.py) starts the whole system, runs eleven tests, and writes each run to [`docs/benchmarks/data`](../benchmarks/data) with the commit, the machine, and the CPU and memory of every container.
+- [`chat.js`](../../tests/load/chat.js) is the only k6 script. It starts requests at a fixed rate, and counts each kind of error by itself.
+- [`load.yaml`](../../deploy/compose/load.yaml) gives each part its own CPUs.
+- [`slow.py`](../../tests/load/slow.py) reads slowly. It runs in a container, because Docker Desktop reads ahead for a client on Windows.
+- [`proxies`](../../tests/load/proxies) has the two small proxies.
+- The gateway serves profiles only on an address of their own, `TOLLGATE_PPROF_LISTEN`, which is off by default.
+- [`charts.py`](../../tests/load/charts.py) draws the charts from the data.
+
+The [benchmark report](../benchmarks/README.md) has the results.
 
 ## Consequences
 

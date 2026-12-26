@@ -128,6 +128,7 @@ Everything runs on the developer's laptop **(developer)**: 8 CPUs and 7.6 GB for
 | Outage in the middle of 100 requests | One healthy fallback | Is the minimum of 10 retries a minute right? |
 | Slow Redis | Redis stands still for short moments | What happens to latency and errors? |
 | Several gateways | 1, 2, and 3 | Does it scale? Does one limit hold over all (NFR-06)? |
+| Revoked keys | 200 keys, one after the other | **NFR-04:** how long does a revoked key still work? |
 | Sizes | 1 KB, 100 KB, and 1 MB | What does size cost? |
 
 - **Steady arrival.** k6 starts requests at a fixed rate, also when the gateway is slow. Otherwise a slow gateway would get less load and look better than it is.
@@ -140,6 +141,8 @@ Everything runs on the developer's laptop **(developer)**: 8 CPUs and 7.6 GB for
 **ASP.NET Core (developer).** Two equally small proxies, one in Go and one in ASP.NET Core, do the same work: read the request, replace the model, and forward the answer or the stream. The result compares these two, and not the languages in general.
 
 **If a target misses,** the report says so, with a profile that shows why. A small and clear repair is made in 7c, with the numbers before and after. Anything bigger becomes a proposal.
+
+**Results:** the [benchmark report](../benchmarks/README.md). All targets are met, with one proposal about the retry budget.
 
 ## Changes to the approved design
 

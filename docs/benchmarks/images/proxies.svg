@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 780 440" font-family="Segoe UI, Helvetica, Arial, sans-serif" role="img" aria-label="CPU time of two equally small proxies">
+<rect width="780" height="440" fill="#ffffff"/>
+<text x="70" y="26" fill="#191919" font-size="17" font-weight="600">CPU time of two equally small proxies</text>
+<text x="70" y="46" fill="#666666" font-size="12" >Three runs each. 100% is one CPU, and each proxy has two</text>
+<path d="M70 376.0H710" stroke="#e7e7e7"/>
+<text x="62" y="380.0" fill="#666666" font-size="12" text-anchor="end">0</text>
+<path d="M70 326.0H710" stroke="#e7e7e7"/>
+<text x="62" y="330.0" fill="#666666" font-size="12" text-anchor="end">25</text>
+<path d="M70 276.0H710" stroke="#e7e7e7"/>
+<text x="62" y="280.0" fill="#666666" font-size="12" text-anchor="end">50</text>
+<path d="M70 226.0H710" stroke="#e7e7e7"/>
+<text x="62" y="230.0" fill="#666666" font-size="12" text-anchor="end">75</text>
+<path d="M70 176.0H710" stroke="#e7e7e7"/>
+<text x="62" y="180.0" fill="#666666" font-size="12" text-anchor="end">100</text>
+<path d="M70 126.0H710" stroke="#e7e7e7"/>
+<text x="62" y="130.0" fill="#666666" font-size="12" text-anchor="end">125</text>
+<path d="M70 76.0H710" stroke="#e7e7e7"/>
+<text x="62" y="80.0" fill="#666666" font-size="12" text-anchor="end">150</text>
+<text x="70.0" y="396" fill="#666666" font-size="12" text-anchor="middle">0</text>
+<text x="176.7" y="396" fill="#666666" font-size="12" text-anchor="middle">1,000</text>
+<text x="283.3" y="396" fill="#666666" font-size="12" text-anchor="middle">2,000</text>
+<text x="390.0" y="396" fill="#666666" font-size="12" text-anchor="middle">3,000</text>
+<text x="496.7" y="396" fill="#666666" font-size="12" text-anchor="middle">4,000</text>
+<text x="603.3" y="396" fill="#666666" font-size="12" text-anchor="middle">5,000</text>
+<text x="710.0" y="396" fill="#666666" font-size="12" text-anchor="middle">6,000</text>
+<text x="390.0" y="418" fill="#666666" font-size="12" text-anchor="middle">Requests per second</text>
+<text x="20" y="66" fill="#666666" font-size="12" >CPU, %</text>
+<polyline fill="none" stroke="#257de0" stroke-width="2" stroke-opacity="0.8" stroke-linejoin="round" points="176.7,314.4 230.0,296.8 283.3,275.8 336.7,243.2 390.0,229.8 496.7,194.0 603.3,157.6"/>
+<circle cx="176.7" cy="314.4" r="4" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="230.0" cy="296.8" r="4" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="283.3" cy="275.8" r="4" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="336.7" cy="243.2" r="4" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="390.0" cy="229.8" r="4" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="496.7" cy="194.0" r="4" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="603.3" cy="157.6" r="4" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<polyline fill="none" stroke="#257de0" stroke-width="2" stroke-opacity="0.8" stroke-linejoin="round" points="176.7,314.8 230.0,295.4 283.3,263.2 336.7,228.0 390.0,221.2 496.7,195.4 603.3,171.2 710.0,128.0"/>
+<circle cx="176.7" cy="314.8" r="4" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="230.0" cy="295.4" r="4" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="283.3" cy="263.2" r="4" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="336.7" cy="228.0" r="4" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="390.0" cy="221.2" r="4" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="496.7" cy="195.4" r="4" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="603.3" cy="171.2" r="4" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="710.0" cy="128.0" r="4" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<polyline fill="none" stroke="#257de0" stroke-width="2" stroke-opacity="0.8" stroke-linejoin="round" points="176.7,316.4 230.0,298.2 283.3,276.4 336.7,242.4 390.0,213.6 496.7,164.8 603.3,166.2 710.0,158.6"/>
+<circle cx="176.7" cy="316.4" r="4" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="230.0" cy="298.2" r="4" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="283.3" cy="276.4" r="4" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="336.7" cy="242.4" r="4" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="390.0" cy="213.6" r="4" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="496.7" cy="164.8" r="4" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="603.3" cy="166.2" r="4" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="710.0" cy="158.6" r="4" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="75" cy="432" r="5" fill="#257de0"/>
+<text x="86" y="436" fill="#191919" font-size="12" >Go, net/http</text>
+<polyline fill="none" stroke="#f47230" stroke-width="2" stroke-opacity="0.8" stroke-linejoin="round" points="176.7,291.4 230.0,273.2 283.3,226.2 336.7,196.2 390.0,181.0 496.7,163.6 603.3,157.4 710.0,142.4"/>
+<circle cx="176.7" cy="291.4" r="4" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="230.0" cy="273.2" r="4" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="283.3" cy="226.2" r="4" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="336.7" cy="196.2" r="4" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="390.0" cy="181.0" r="4" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="496.7" cy="163.6" r="4" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="603.3" cy="157.4" r="4" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="710.0" cy="142.4" r="4" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<polyline fill="none" stroke="#f47230" stroke-width="2" stroke-opacity="0.8" stroke-linejoin="round" points="176.7,297.4 230.0,280.4 283.3,217.0 336.7,192.4 390.0,196.4 496.7,160.0 603.3,154.6"/>
+<circle cx="176.7" cy="297.4" r="4" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="230.0" cy="280.4" r="4" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="283.3" cy="217.0" r="4" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="336.7" cy="192.4" r="4" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="390.0" cy="196.4" r="4" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="496.7" cy="160.0" r="4" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="603.3" cy="154.6" r="4" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<polyline fill="none" stroke="#f47230" stroke-width="2" stroke-opacity="0.8" stroke-linejoin="round" points="176.7,298.6 230.0,273.8 283.3,222.4 336.7,209.4 390.0,181.0 496.7,162.0 603.3,160.2"/>
+<circle cx="176.7" cy="298.6" r="4" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="230.0" cy="273.8" r="4" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="283.3" cy="222.4" r="4" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="336.7" cy="209.4" r="4" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="390.0" cy="181.0" r="4" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="496.7" cy="162.0" r="4" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="603.3" cy="160.2" r="4" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="305" cy="432" r="5" fill="#f47230"/>
+<text x="316" y="436" fill="#191919" font-size="12" >ASP.NET Core</text>
+</svg>

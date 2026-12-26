@@ -371,6 +371,29 @@ defer ex.waitedSince(time.Now())
 
 `telemetry.go` in `cmd/gateway` decides where everything goes. The rest of the code gets two interfaces, `trace.TracerProvider` and `metric.MeterProvider`, so the tests can read metrics from memory instead.
 
+### Finding out where the time goes
+
+The load tests ask the running gateway for a profile. In .NET you would use `dotnet-counters` and `dotnet-trace`. Go has this built in: the package `net/http/pprof` serves profiles over HTTP.
+
+| .NET | Go |
+| --- | --- |
+| `dotnet-trace collect` | `GET /debug/pprof/profile?seconds=15` |
+| `dotnet-gcdump collect` | `GET /debug/pprof/heap` |
+| `dotnet-stack report` | `GET /debug/pprof/goroutine?debug=1` |
+| PerfView, or the profiler of Visual Studio | `go tool pprof -top file`, or `-http=:8000` for a view in the browser |
+
+Try it with the profile of the benchmark, from `gateway/`:
+
+```sh
+go tool pprof -top -cum ../docs/benchmarks/data/cpu-profile.pb.gz
+```
+
+**flat** is the time in the function itself, and **cum** also counts what it called. In Visual Studio they are "Self CPU" and "Total CPU".
+
+`serveProfiles` in `main.go` has one trap to know. Importing `net/http/pprof` also adds its pages to `http.DefaultServeMux`, a global object. A server that uses it would show them to everybody. All our servers have their own `ServeMux`, so nothing leaks. A profile can contain prompts and keys, so the address is off by default.
+
+The function gives back another function, `closeProfiles`, and the caller writes `defer closeProfiles()`. That is the short form of returning an `IDisposable` and putting it into a `using`.
+
 ### Background worker
 
 `Poller.Run` is what `ExecuteAsync` of a `BackgroundService` is in C#:

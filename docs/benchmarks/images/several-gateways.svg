@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 780 440" font-family="Segoe UI, Helvetica, Arial, sans-serif" role="img" aria-label="Slowest 1% of answers with 1, 2, and 3 gateways">
+<rect width="780" height="440" fill="#ffffff"/>
+<text x="70" y="26" fill="#191919" font-size="17" font-weight="600">Slowest 1% of answers with 1, 2, and 3 gateways</text>
+<text x="70" y="46" fill="#666666" font-size="12" >Each gateway has 1 CPU. With 3, k6 uses one whole CPU, and is a limit too</text>
+<path d="M70 376.0H710" stroke="#e7e7e7"/>
+<text x="62" y="380.0" fill="#666666" font-size="12" text-anchor="end">1</text>
+<path d="M70 276.0H710" stroke="#e7e7e7"/>
+<text x="62" y="280.0" fill="#666666" font-size="12" text-anchor="end">10</text>
+<path d="M70 176.0H710" stroke="#e7e7e7"/>
+<text x="62" y="180.0" fill="#666666" font-size="12" text-anchor="end">100</text>
+<path d="M70 76.0H710" stroke="#e7e7e7"/>
+<text x="62" y="80.0" fill="#666666" font-size="12" text-anchor="end">1000</text>
+<text x="70.0" y="396" fill="#666666" font-size="12" text-anchor="middle">0</text>
+<text x="230.0" y="396" fill="#666666" font-size="12" text-anchor="middle">1,000</text>
+<text x="390.0" y="396" fill="#666666" font-size="12" text-anchor="middle">2,000</text>
+<text x="550.0" y="396" fill="#666666" font-size="12" text-anchor="middle">3,000</text>
+<text x="710.0" y="396" fill="#666666" font-size="12" text-anchor="middle">4,000</text>
+<text x="390.0" y="418" fill="#666666" font-size="12" text-anchor="middle">Requests per second</text>
+<text x="20" y="66" fill="#666666" font-size="12" >p99, ms</text>
+<polyline fill="none" stroke="#257de0" stroke-width="2" stroke-opacity="0.8" stroke-linejoin="round" points="150.0,278.8 230.0,280.2 310.0,209.1 390.0,91.2"/>
+<circle cx="150.0" cy="278.8" r="4" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="230.0" cy="280.2" r="4" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="310.0" cy="209.1" r="4" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="390.0" cy="91.2" r="4" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="75" cy="432" r="5" fill="#257de0"/>
+<text x="86" y="436" fill="#191919" font-size="12" >1 gateway</text>
+<polyline fill="none" stroke="#f47230" stroke-width="2" stroke-opacity="0.8" stroke-linejoin="round" points="150.0,270.9 230.0,247.5 310.0,225.8 390.0,179.7 470.0,161.0 550.0,126.1 710.0,98.3"/>
+<circle cx="150.0" cy="270.9" r="4" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="230.0" cy="247.5" r="4" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="310.0" cy="225.8" r="4" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="390.0" cy="179.7" r="4" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="470.0" cy="161.0" r="4" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="550.0" cy="126.1" r="4" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="710.0" cy="98.3" r="4" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="305" cy="432" r="5" fill="#f47230"/>
+<text x="316" y="436" fill="#191919" font-size="12" >2 gateways</text>
+<polyline fill="none" stroke="#00b894" stroke-width="2" stroke-opacity="0.8" stroke-linejoin="round" points="150.0,249.9 230.0,264.9 310.0,187.4 390.0,161.3 470.0,125.6 550.0,120.8"/>
+<circle cx="150.0" cy="249.9" r="4" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="230.0" cy="264.9" r="4" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="310.0" cy="187.4" r="4" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="390.0" cy="161.3" r="4" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="470.0" cy="125.6" r="4" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="550.0" cy="120.8" r="4" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="535" cy="432" r="5" fill="#00b894"/>
+<text x="546" y="436" fill="#191919" font-size="12" >3 gateways</text>
+</svg>
