@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/pprof"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -67,6 +68,12 @@ func run(ctx context.Context, getenv func(string) string, output io.Writer) erro
 		}
 	}()
 
+	closeProfiles, err := serveProfiles(ctx, getenv("TOLLGATE_PPROF_LISTEN"), logger)
+	if err != nil {
+		return err
+	}
+	defer closeProfiles()
+
 	gateway := server.New(server.DefaultConfig(), store, credentials, gate, logger, sending.traces, sending.metrics)
 	var listen net.ListenConfig
 	public, err := listen.Listen(ctx, "tcp", valueOr(getenv("TOLLGATE_LISTEN"), ":8080"))
@@ -100,6 +107,26 @@ func run(ctx context.Context, getenv func(string) string, output io.Writer) erro
 		return nil
 	}
 	return err
+}
+
+// serveProfiles shows memory and CPU profiles, for load tests. They can hold prompts
+// and keys, so without an address nothing is served.
+func serveProfiles(ctx context.Context, address string, logger *slog.Logger) (stop func(), err error) {
+	if address == "" {
+		return func() {}, nil
+	}
+	var listen net.ListenConfig
+	listener, err := listen.Listen(ctx, "tcp", address)
+	if err != nil {
+		return nil, fmt.Errorf("TOLLGATE_PPROF_LISTEN: %w", err)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /debug/pprof/", pprof.Index)
+	mux.HandleFunc("GET /debug/pprof/profile", pprof.Profile)
+	profiles := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	go func() { _ = profiles.Serve(listener) }()
+	logger.Warn("profiles are served, and can hold prompts and keys", "address", listener.Addr().String())
+	return func() { _ = profiles.Close() }, nil
 }
 
 // counters connects to the limits that all gateways share. The result is nil

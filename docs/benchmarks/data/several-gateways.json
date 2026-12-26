@@ -1,0 +1,1990 @@
+{
+ "test": "several_gateways",
+ "started": "2026-12-26T20:53:47Z",
+ "commit": "6dda3014bb2d1387638bf743ff353eb1dbd37d20",
+ "changed_files": 1,
+ "machine": "Intel64 Family 6 Model 140 Stepping 1, GenuineIntel",
+ "docker": "8 CPUs, 8216666112 bytes, 24.0.6, 5.15.167.4-microsoft-standard-WSL2",
+ "other_containers": [],
+ "runs": [
+  {
+   "gateways": 1,
+   "steps": [
+    {
+     "rate": 500,
+     "settings": {
+      "TARGETS": "http://gateway:8080",
+      "MODEL": "chat",
+      "SECONDS": 20,
+      "MODE": "rate",
+      "RATE": 500,
+      "VUS": 1000
+     },
+     "ok_ms": {
+      "min": 0.598392,
+      "med": 0.8131569999999999,
+      "p(90)": 1.4415303000000004,
+      "p(95)": 2.044469449999998,
+      "p(99)": 9.367449270000012,
+      "p(99.9)": 139.4146945200005,
+      "max": 159.819593,
+      "count": 10000
+     },
+     "first_byte_ms": {
+      "count": 10000,
+      "min": 0.53866,
+      "med": 0.734093,
+      "p(90)": 1.3118846,
+      "p(95)": 1.8993632499999997,
+      "p(99)": 9.146776100000023,
+      "p(99.9)": 139.3910611130005,
+      "max": 159.783104
+     },
+     "results": {
+      "ok": 10000
+     },
+     "started_per_s": 499.9651260575534,
+     "dropped": 0,
+     "most_clients": 1000,
+     "containers": {
+      "control-plane": {
+       "cpu_mean": 17.9,
+       "cpu_most": 99.97,
+       "memory_most_mib": 120.6
+      },
+      "fake-provider": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.0,
+       "memory_most_mib": 0.0
+      },
+      "gateway": {
+       "cpu_mean": 32.1,
+       "cpu_most": 35.76,
+       "memory_most_mib": 54.2
+      },
+      "gateway-2": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.11,
+       "memory_most_mib": 7.3
+      },
+      "gateway-3": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.08,
+       "memory_most_mib": 7.3
+      },
+      "grafana": {
+       "cpu_mean": 0.5,
+       "cpu_most": 0.78,
+       "memory_most_mib": 222.4
+      },
+      "jaeger": {
+       "cpu_mean": 0.1,
+       "cpu_most": 0.47,
+       "memory_most_mib": 29.0
+      },
+      "postgres": {
+       "cpu_mean": 4.1,
+       "cpu_most": 5.43,
+       "memory_most_mib": 118.7
+      },
+      "prometheus": {
+       "cpu_mean": 0.3,
+       "cpu_most": 0.48,
+       "memory_most_mib": 40.9
+      },
+      "provider": {
+       "cpu_mean": 9.1,
+       "cpu_most": 11.1,
+       "memory_most_mib": 8.1
+      },
+      "proxy-dotnet": {
+       "cpu_mean": 0.2,
+       "cpu_most": 1.32,
+       "memory_most_mib": 13.5
+      },
+      "proxy-go": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.0,
+       "memory_most_mib": 2.7
+      },
+      "redis": {
+       "cpu_mean": 13.7,
+       "cpu_most": 15.7,
+       "memory_most_mib": 10.4
+      },
+      "tollgate-k6": {
+       "cpu_mean": 24.4,
+       "cpu_most": 32.75,
+       "memory_most_mib": 317.0
+      }
+     }
+    },
+    {
+     "rate": 1000,
+     "settings": {
+      "TARGETS": "http://gateway:8080",
+      "MODEL": "chat",
+      "SECONDS": 20,
+      "MODE": "rate",
+      "RATE": 1000,
+      "VUS": 1000
+     },
+     "ok_ms": {
+      "min": 0.053241,
+      "med": 0.857709,
+      "p(90)": 1.644718,
+      "p(95)": 2.740418,
+      "p(99)": 9.068884,
+      "p(99.9)": 16.142064000000207,
+      "max": 20.527615,
+      "count": 20001
+     },
+     "first_byte_ms": {
+      "min": 0,
+      "med": 0.784678,
+      "p(90)": 1.545078,
+      "p(95)": 2.629392,
+      "p(99)": 8.811666,
+      "p(99.9)": 15.974426000000063,
+      "max": 20.438526,
+      "count": 20001
+     },
+     "results": {
+      "ok": 20001
+     },
+     "started_per_s": 999.9938149975064,
+     "dropped": 0,
+     "most_clients": 1000,
+     "containers": {
+      "control-plane": {
+       "cpu_mean": 6.5,
+       "cpu_most": 15.63,
+       "memory_most_mib": 126.4
+      },
+      "fake-provider": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.0,
+       "memory_most_mib": 0.0
+      },
+      "gateway": {
+       "cpu_mean": 49.8,
+       "cpu_most": 61.67,
+       "memory_most_mib": 65.7
+      },
+      "gateway-2": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.13,
+       "memory_most_mib": 7.3
+      },
+      "gateway-3": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.13,
+       "memory_most_mib": 9.3
+      },
+      "grafana": {
+       "cpu_mean": 0.5,
+       "cpu_most": 0.81,
+       "memory_most_mib": 222.4
+      },
+      "jaeger": {
+       "cpu_mean": 0.4,
+       "cpu_most": 1.69,
+       "memory_most_mib": 43.4
+      },
+      "postgres": {
+       "cpu_mean": 8.2,
+       "cpu_most": 11.83,
+       "memory_most_mib": 155.3
+      },
+      "prometheus": {
+       "cpu_mean": 0.4,
+       "cpu_most": 0.79,
+       "memory_most_mib": 41.9
+      },
+      "provider": {
+       "cpu_mean": 14.3,
+       "cpu_most": 19.19,
+       "memory_most_mib": 8.2
+      },
+      "proxy-dotnet": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.23,
+       "memory_most_mib": 13.5
+      },
+      "proxy-go": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.0,
+       "memory_most_mib": 2.7
+      },
+      "redis": {
+       "cpu_mean": 22.0,
+       "cpu_most": 29.11,
+       "memory_most_mib": 13.5
+      },
+      "tollgate-k6": {
+       "cpu_mean": 40.0,
+       "cpu_most": 53.54,
+       "memory_most_mib": 321.8
+      }
+     }
+    },
+    {
+     "rate": 1500,
+     "settings": {
+      "TARGETS": "http://gateway:8080",
+      "MODEL": "chat",
+      "SECONDS": 20,
+      "MODE": "rate",
+      "RATE": 1500,
+      "VUS": 1000
+     },
+     "ok_ms": {
+      "min": 0.493143,
+      "med": 0.828382,
+      "p(90)": 3.159868,
+      "p(95)": 6.499553,
+      "p(99)": 46.696468,
+      "p(99.9)": 90.25716900000015,
+      "max": 122.978393,
+      "count": 30001
+     },
+     "first_byte_ms": {
+      "max": 122.637445,
+      "count": 30001,
+      "min": 0.424114,
+      "med": 0.754939,
+      "p(90)": 3.062233,
+      "p(95)": 6.369788,
+      "p(99)": 46.474956,
+      "p(99.9)": 87.4326940000001
+     },
+     "results": {
+      "ok": 30001
+     },
+     "started_per_s": 1499.6401278080004,
+     "dropped": 0,
+     "most_clients": 1000,
+     "containers": {
+      "control-plane": {
+       "cpu_mean": 5.6,
+       "cpu_most": 8.2,
+       "memory_most_mib": 134.0
+      },
+      "fake-provider": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.0,
+       "memory_most_mib": 0.0
+      },
+      "gateway": {
+       "cpu_mean": 68.6,
+       "cpu_most": 79.48,
+       "memory_most_mib": 69.0
+      },
+      "gateway-2": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.1,
+       "memory_most_mib": 7.3
+      },
+      "gateway-3": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.13,
+       "memory_most_mib": 10.0
+      },
+      "grafana": {
+       "cpu_mean": 0.6,
+       "cpu_most": 0.61,
+       "memory_most_mib": 222.4
+      },
+      "jaeger": {
+       "cpu_mean": 0.3,
+       "cpu_most": 0.34,
+       "memory_most_mib": 62.1
+      },
+      "postgres": {
+       "cpu_mean": 11.3,
+       "cpu_most": 16.25,
+       "memory_most_mib": 218.3
+      },
+      "prometheus": {
+       "cpu_mean": 0.3,
+       "cpu_most": 0.65,
+       "memory_most_mib": 42.0
+      },
+      "provider": {
+       "cpu_mean": 20.3,
+       "cpu_most": 23.72,
+       "memory_most_mib": 8.2
+      },
+      "proxy-dotnet": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.01,
+       "memory_most_mib": 13.0
+      },
+      "proxy-go": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.0,
+       "memory_most_mib": 2.7
+      },
+      "redis": {
+       "cpu_mean": 30.6,
+       "cpu_most": 35.24,
+       "memory_most_mib": 18.2
+      },
+      "tollgate-k6": {
+       "cpu_mean": 46.2,
+       "cpu_most": 64.41,
+       "memory_most_mib": 332.1
+      }
+     }
+    },
+    {
+     "rate": 2000,
+     "settings": {
+      "TARGETS": "http://gateway:8080",
+      "MODEL": "chat",
+      "SECONDS": 20,
+      "MODE": "rate",
+      "RATE": 2000,
+      "VUS": 1000
+     },
+     "ok_ms": {
+      "max": 762.595234,
+      "count": 38092,
+      "min": 0.495643,
+      "med": 358.20932000000005,
+      "p(90)": 614.1206707,
+      "p(95)": 650.3418257499999,
+      "p(99)": 705.3488937499998,
+      "p(99.9)": 755.0184763840003
+     },
+     "first_byte_ms": {
+      "med": 358.1274485,
+      "p(90)": 614.0453605,
+      "p(95)": 650.2556342,
+      "p(99)": 705.3173925899998,
+      "p(99.9)": 754.9135110580004,
+      "max": 762.347619,
+      "count": 38092,
+      "min": 0.429297
+     },
+     "results": {
+      "ok": 38092
+     },
+     "started_per_s": 1874.65394835849,
+     "dropped": 1909,
+     "most_clients": 1000,
+     "containers": {
+      "control-plane": {
+       "cpu_mean": 8.8,
+       "cpu_most": 13.1,
+       "memory_most_mib": 134.5
+      },
+      "fake-provider": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.0,
+       "memory_most_mib": 0.0
+      },
+      "gateway": {
+       "cpu_mean": 88.8,
+       "cpu_most": 102.21,
+       "memory_most_mib": 116.2
+      },
+      "gateway-2": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.13,
+       "memory_most_mib": 8.0
+      },
+      "gateway-3": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.17,
+       "memory_most_mib": 10.1
+      },
+      "grafana": {
+       "cpu_mean": 1.7,
+       "cpu_most": 11.46,
+       "memory_most_mib": 222.5
+      },
+      "jaeger": {
+       "cpu_mean": 1.5,
+       "cpu_most": 6.85,
+       "memory_most_mib": 89.3
+      },
+      "postgres": {
+       "cpu_mean": 22.2,
+       "cpu_most": 30.72,
+       "memory_most_mib": 290.8
+      },
+      "prometheus": {
+       "cpu_mean": 0.4,
+       "cpu_most": 0.87,
+       "memory_most_mib": 42.0
+      },
+      "provider": {
+       "cpu_mean": 26.8,
+       "cpu_most": 34.87,
+       "memory_most_mib": 8.2
+      },
+      "proxy-dotnet": {
+       "cpu_mean": 0.1,
+       "cpu_most": 0.61,
+       "memory_most_mib": 13.1
+      },
+      "proxy-go": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.0,
+       "memory_most_mib": 2.7
+      },
+      "redis": {
+       "cpu_mean": 40.6,
+       "cpu_most": 47.75,
+       "memory_most_mib": 21.3
+      },
+      "tollgate-k6": {
+       "cpu_mean": 69.0,
+       "cpu_most": 91.15,
+       "memory_most_mib": 348.9
+      }
+     }
+    }
+   ]
+  },
+  {
+   "gateways": 2,
+   "steps": [
+    {
+     "rate": 500,
+     "settings": {
+      "TARGETS": "http://gateway:8080,http://gateway-2:8080",
+      "MODEL": "chat",
+      "SECONDS": 20,
+      "MODE": "rate",
+      "RATE": 500,
+      "VUS": 1000
+     },
+     "ok_ms": {
+      "p(99)": 11.255347,
+      "p(99.9)": 65.52570700000234,
+      "max": 79.076091,
+      "count": 10001,
+      "min": 0.559147,
+      "med": 0.800034,
+      "p(90)": 1.353702,
+      "p(95)": 1.951142
+     },
+     "first_byte_ms": {
+      "p(90)": 1.21879,
+      "p(95)": 1.790117,
+      "p(99)": 10.904706,
+      "p(99.9)": 65.43819400000235,
+      "max": 78.988576,
+      "count": 10001,
+      "min": 0.513919,
+      "med": 0.721741
+     },
+     "results": {
+      "ok": 10001
+     },
+     "started_per_s": 499.97877382384706,
+     "dropped": 0,
+     "most_clients": 1000,
+     "containers": {
+      "control-plane": {
+       "cpu_mean": 2.4,
+       "cpu_most": 4.92,
+       "memory_most_mib": 133.5
+      },
+      "fake-provider": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.0,
+       "memory_most_mib": 0.0
+      },
+      "gateway": {
+       "cpu_mean": 13.5,
+       "cpu_most": 32.15,
+       "memory_most_mib": 113.7
+      },
+      "gateway-2": {
+       "cpu_mean": 13.8,
+       "cpu_most": 31.63,
+       "memory_most_mib": 54.0
+      },
+      "gateway-3": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.06,
+       "memory_most_mib": 10.1
+      },
+      "grafana": {
+       "cpu_mean": 0.6,
+       "cpu_most": 1.29,
+       "memory_most_mib": 208.1
+      },
+      "jaeger": {
+       "cpu_mean": 0.2,
+       "cpu_most": 0.42,
+       "memory_most_mib": 105.8
+      },
+      "postgres": {
+       "cpu_mean": 3.2,
+       "cpu_most": 3.92,
+       "memory_most_mib": 322.8
+      },
+      "prometheus": {
+       "cpu_mean": 0.3,
+       "cpu_most": 0.49,
+       "memory_most_mib": 42.2
+      },
+      "provider": {
+       "cpu_mean": 7.6,
+       "cpu_most": 9.41,
+       "memory_most_mib": 8.3
+      },
+      "proxy-dotnet": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.04,
+       "memory_most_mib": 13.7
+      },
+      "proxy-go": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.01,
+       "memory_most_mib": 2.7
+      },
+      "redis": {
+       "cpu_mean": 12.4,
+       "cpu_most": 14.96,
+       "memory_most_mib": 21.9
+      },
+      "tollgate-k6": {
+       "cpu_mean": 25.5,
+       "cpu_most": 43.08,
+       "memory_most_mib": 341.5
+      }
+     }
+    },
+    {
+     "rate": 1000,
+     "settings": {
+      "TARGETS": "http://gateway:8080,http://gateway-2:8080",
+      "MODEL": "chat",
+      "SECONDS": 20,
+      "MODE": "rate",
+      "RATE": 1000,
+      "VUS": 1000
+     },
+     "ok_ms": {
+      "count": 20001,
+      "min": 0.339534,
+      "med": 0.992472,
+      "p(90)": 2.774955,
+      "p(95)": 6.057994,
+      "p(99)": 19.260186,
+      "p(99.9)": 68.56601400000005,
+      "max": 70.612656
+     },
+     "first_byte_ms": {
+      "p(95)": 5.783262,
+      "p(99)": 18.486806,
+      "p(99.9)": 68.44129200000037,
+      "max": 70.261304,
+      "count": 20001,
+      "min": 0.099257,
+      "med": 0.900207,
+      "p(90)": 2.644408
+     },
+     "results": {
+      "ok": 20001
+     },
+     "started_per_s": 999.9053999304708,
+     "dropped": 0,
+     "most_clients": 1000,
+     "containers": {
+      "control-plane": {
+       "cpu_mean": 4.8,
+       "cpu_most": 7.74,
+       "memory_most_mib": 130.5
+      },
+      "fake-provider": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.0,
+       "memory_most_mib": 0.0
+      },
+      "gateway": {
+       "cpu_mean": 23.4,
+       "cpu_most": 43.91,
+       "memory_most_mib": 109.7
+      },
+      "gateway-2": {
+       "cpu_mean": 35.2,
+       "cpu_most": 60.83,
+       "memory_most_mib": 69.0
+      },
+      "gateway-3": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.23,
+       "memory_most_mib": 10.4
+      },
+      "grafana": {
+       "cpu_mean": 0.6,
+       "cpu_most": 1.02,
+       "memory_most_mib": 208.1
+      },
+      "jaeger": {
+       "cpu_mean": 0.9,
+       "cpu_most": 7.39,
+       "memory_most_mib": 112.2
+      },
+      "postgres": {
+       "cpu_mean": 11.2,
+       "cpu_most": 33.98,
+       "memory_most_mib": 377.1
+      },
+      "prometheus": {
+       "cpu_mean": 0.5,
+       "cpu_most": 2.36,
+       "memory_most_mib": 42.2
+      },
+      "provider": {
+       "cpu_mean": 17.2,
+       "cpu_most": 24.81,
+       "memory_most_mib": 8.3
+      },
+      "proxy-dotnet": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.29,
+       "memory_most_mib": 13.4
+      },
+      "proxy-go": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.0,
+       "memory_most_mib": 2.7
+      },
+      "redis": {
+       "cpu_mean": 25.7,
+       "cpu_most": 35.9,
+       "memory_most_mib": 27.3
+      },
+      "tollgate-k6": {
+       "cpu_mean": 43.1,
+       "cpu_most": 68.47,
+       "memory_most_mib": 358.7
+      }
+     }
+    },
+    {
+     "rate": 1500,
+     "settings": {
+      "TARGETS": "http://gateway:8080,http://gateway-2:8080",
+      "MODEL": "chat",
+      "SECONDS": 20,
+      "MODE": "rate",
+      "RATE": 1500,
+      "VUS": 1000
+     },
+     "ok_ms": {
+      "p(99.9)": 81.83380607100027,
+      "max": 85.614961,
+      "count": 30000,
+      "min": 0.086981,
+      "med": 1.075763,
+      "p(90)": 8.571911100000017,
+      "p(95)": 13.50087965,
+      "p(99)": 31.79452771999998
+     },
+     "first_byte_ms": {
+      "max": 83.754356,
+      "count": 30000,
+      "min": 0,
+      "med": 0.9986794999999999,
+      "p(90)": 8.411538500000004,
+      "p(95)": 13.362456499999995,
+      "p(99)": 31.007511679999933,
+      "p(99.9)": 80.98173006400016
+     },
+     "results": {
+      "ok": 30000
+     },
+     "started_per_s": 1499.7320977562886,
+     "dropped": 0,
+     "most_clients": 1000,
+     "containers": {
+      "control-plane": {
+       "cpu_mean": 6.1,
+       "cpu_most": 11.83,
+       "memory_most_mib": 132.4
+      },
+      "fake-provider": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.0,
+       "memory_most_mib": 0.0
+      },
+      "gateway": {
+       "cpu_mean": 36.5,
+       "cpu_most": 59.22,
+       "memory_most_mib": 106.9
+      },
+      "gateway-2": {
+       "cpu_mean": 38.2,
+       "cpu_most": 55.49,
+       "memory_most_mib": 74.8
+      },
+      "gateway-3": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.1,
+       "memory_most_mib": 10.5
+      },
+      "grafana": {
+       "cpu_mean": 0.6,
+       "cpu_most": 0.75,
+       "memory_most_mib": 208.1
+      },
+      "jaeger": {
+       "cpu_mean": 1.6,
+       "cpu_most": 13.04,
+       "memory_most_mib": 147.4
+      },
+      "postgres": {
+       "cpu_mean": 14.8,
+       "cpu_most": 24.31,
+       "memory_most_mib": 407.2
+      },
+      "prometheus": {
+       "cpu_mean": 0.4,
+       "cpu_most": 0.63,
+       "memory_most_mib": 42.2
+      },
+      "provider": {
+       "cpu_mean": 22.2,
+       "cpu_most": 28.31,
+       "memory_most_mib": 8.2
+      },
+      "proxy-dotnet": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.06,
+       "memory_most_mib": 13.9
+      },
+      "proxy-go": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.0,
+       "memory_most_mib": 2.7
+      },
+      "redis": {
+       "cpu_mean": 32.7,
+       "cpu_most": 41.7,
+       "memory_most_mib": 28.5
+      },
+      "tollgate-k6": {
+       "cpu_mean": 53.6,
+       "cpu_most": 82.34,
+       "memory_most_mib": 367.0
+      }
+     }
+    },
+    {
+     "rate": 2000,
+     "settings": {
+      "TARGETS": "http://gateway:8080,http://gateway-2:8080",
+      "MODEL": "chat",
+      "SECONDS": 20,
+      "MODE": "rate",
+      "RATE": 2000,
+      "VUS": 1000
+     },
+     "ok_ms": {
+      "count": 40001,
+      "min": 0.511625,
+      "med": 1.832881,
+      "p(90)": 29.626893,
+      "p(95)": 53.665071,
+      "p(99)": 91.76556,
+      "p(99.9)": 100.93308100000017,
+      "max": 105.06252
+     },
+     "first_byte_ms": {
+      "p(95)": 53.381598,
+      "p(99)": 91.359957,
+      "p(99.9)": 100.46611200000017,
+      "max": 104.795365,
+      "count": 40001,
+      "min": 0.441399,
+      "med": 1.735369,
+      "p(90)": 29.490636
+     },
+     "results": {
+      "ok": 40001
+     },
+     "started_per_s": 1999.133980417274,
+     "dropped": 0,
+     "most_clients": 1000,
+     "containers": {
+      "control-plane": {
+       "cpu_mean": 8.5,
+       "cpu_most": 17.15,
+       "memory_most_mib": 135.1
+      },
+      "fake-provider": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.0,
+       "memory_most_mib": 0.0
+      },
+      "gateway": {
+       "cpu_mean": 47.1,
+       "cpu_most": 65.57,
+       "memory_most_mib": 107.8
+      },
+      "gateway-2": {
+       "cpu_mean": 46.6,
+       "cpu_most": 70.1,
+       "memory_most_mib": 76.7
+      },
+      "gateway-3": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.1,
+       "memory_most_mib": 10.5
+      },
+      "grafana": {
+       "cpu_mean": 0.6,
+       "cpu_most": 0.75,
+       "memory_most_mib": 192.1
+      },
+      "jaeger": {
+       "cpu_mean": 0.7,
+       "cpu_most": 1.08,
+       "memory_most_mib": 174.3
+      },
+      "postgres": {
+       "cpu_mean": 21.0,
+       "cpu_most": 37.64,
+       "memory_most_mib": 482.9
+      },
+      "prometheus": {
+       "cpu_mean": 0.5,
+       "cpu_most": 2.72,
+       "memory_most_mib": 43.0
+      },
+      "provider": {
+       "cpu_mean": 29.3,
+       "cpu_most": 39.43,
+       "memory_most_mib": 8.2
+      },
+      "proxy-dotnet": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.01,
+       "memory_most_mib": 15.1
+      },
+      "proxy-go": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.0,
+       "memory_most_mib": 2.7
+      },
+      "redis": {
+       "cpu_mean": 43.6,
+       "cpu_most": 57.32,
+       "memory_most_mib": 32.8
+      },
+      "tollgate-k6": {
+       "cpu_mean": 66.4,
+       "cpu_most": 103.28,
+       "memory_most_mib": 377.4
+      }
+     }
+    },
+    {
+     "rate": 2500,
+     "settings": {
+      "TARGETS": "http://gateway:8080,http://gateway-2:8080",
+      "MODEL": "chat",
+      "SECONDS": 20,
+      "MODE": "rate",
+      "RATE": 2500,
+      "VUS": 1000
+     },
+     "ok_ms": {
+      "min": 0.475789,
+      "med": 1.6747095,
+      "p(90)": 17.202085099999998,
+      "p(95)": 29.55268479999999,
+      "p(99)": 141.3162802999985,
+      "p(99.9)": 226.95285281600036,
+      "max": 241.198628,
+      "count": 50010
+     },
+     "first_byte_ms": {
+      "med": 1.5801305,
+      "p(90)": 15.896266899999999,
+      "p(95)": 27.842768549999935,
+      "p(99)": 138.17064628999887,
+      "p(99.9)": 223.89702522400086,
+      "max": 229.946801,
+      "count": 50010,
+      "min": 0.410812
+     },
+     "results": {
+      "ok": 50010
+     },
+     "started_per_s": 2499.275546676563,
+     "dropped": 0,
+     "most_clients": 1000,
+     "containers": {
+      "control-plane": {
+       "cpu_mean": 9.1,
+       "cpu_most": 13.83,
+       "memory_most_mib": 137.4
+      },
+      "fake-provider": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.0,
+       "memory_most_mib": 0.0
+      },
+      "gateway": {
+       "cpu_mean": 67.0,
+       "cpu_most": 84.8,
+       "memory_most_mib": 110.2
+      },
+      "gateway-2": {
+       "cpu_mean": 60.3,
+       "cpu_most": 81.76,
+       "memory_most_mib": 76.2
+      },
+      "gateway-3": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.11,
+       "memory_most_mib": 10.5
+      },
+      "grafana": {
+       "cpu_mean": 0.7,
+       "cpu_most": 1.14,
+       "memory_most_mib": 192.3
+      },
+      "jaeger": {
+       "cpu_mean": 1.3,
+       "cpu_most": 6.16,
+       "memory_most_mib": 190.9
+      },
+      "postgres": {
+       "cpu_mean": 30.9,
+       "cpu_most": 59.72,
+       "memory_most_mib": 569.5
+      },
+      "prometheus": {
+       "cpu_mean": 0.4,
+       "cpu_most": 0.92,
+       "memory_most_mib": 43.1
+      },
+      "provider": {
+       "cpu_mean": 35.3,
+       "cpu_most": 43.55,
+       "memory_most_mib": 10.6
+      },
+      "proxy-dotnet": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.41,
+       "memory_most_mib": 15.0
+      },
+      "proxy-go": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.0,
+       "memory_most_mib": 2.7
+      },
+      "redis": {
+       "cpu_mean": 54.8,
+       "cpu_most": 66.64,
+       "memory_most_mib": 37.5
+      },
+      "tollgate-k6": {
+       "cpu_mean": 78.4,
+       "cpu_most": 107.77,
+       "memory_most_mib": 391.9
+      }
+     }
+    },
+    {
+     "rate": 3000,
+     "settings": {
+      "TARGETS": "http://gateway:8080,http://gateway-2:8080",
+      "MODEL": "chat",
+      "SECONDS": 20,
+      "MODE": "rate",
+      "RATE": 3000,
+      "VUS": 1000
+     },
+     "ok_ms": {
+      "p(99.9)": 374.3661675010012,
+      "max": 475.665991,
+      "count": 59958,
+      "min": 0.499935,
+      "med": 6.5459735,
+      "p(90)": 71.60932790000003,
+      "p(95)": 118.72970354999971,
+      "p(99)": 315.32508976
+     },
+     "first_byte_ms": {
+      "p(99.9)": 372.55247384900196,
+      "max": 411.358088,
+      "count": 59958,
+      "min": 0.450404,
+      "med": 6.174393,
+      "p(90)": 64.30448660000002,
+      "p(95)": 109.05066154999986,
+      "p(99)": 314.42073399000003
+     },
+     "results": {
+      "ok": 59958
+     },
+     "started_per_s": 2992.347762613096,
+     "dropped": 43,
+     "most_clients": 1000,
+     "containers": {
+      "control-plane": {
+       "cpu_mean": 11.2,
+       "cpu_most": 19.26,
+       "memory_most_mib": 136.3
+      },
+      "fake-provider": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.0,
+       "memory_most_mib": 0.0
+      },
+      "gateway": {
+       "cpu_mean": 73.1,
+       "cpu_most": 87.18,
+       "memory_most_mib": 111.9
+      },
+      "gateway-2": {
+       "cpu_mean": 74.5,
+       "cpu_most": 89.3,
+       "memory_most_mib": 100.4
+      },
+      "gateway-3": {
+       "cpu_mean": 0.1,
+       "cpu_most": 0.14,
+       "memory_most_mib": 10.5
+      },
+      "grafana": {
+       "cpu_mean": 0.7,
+       "cpu_most": 1.59,
+       "memory_most_mib": 192.1
+      },
+      "jaeger": {
+       "cpu_mean": 1.1,
+       "cpu_most": 1.63,
+       "memory_most_mib": 226.1
+      },
+      "postgres": {
+       "cpu_mean": 35.9,
+       "cpu_most": 56.53,
+       "memory_most_mib": 677.3
+      },
+      "prometheus": {
+       "cpu_mean": 0.4,
+       "cpu_most": 0.64,
+       "memory_most_mib": 43.2
+      },
+      "provider": {
+       "cpu_mean": 40.3,
+       "cpu_most": 49.79,
+       "memory_most_mib": 10.6
+      },
+      "proxy-dotnet": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.02,
+       "memory_most_mib": 15.3
+      },
+      "proxy-go": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.0,
+       "memory_most_mib": 2.7
+      },
+      "redis": {
+       "cpu_mean": 62.0,
+       "cpu_most": 72.91,
+       "memory_most_mib": 54.1
+      },
+      "tollgate-k6": {
+       "cpu_mean": 86.3,
+       "cpu_most": 115.16,
+       "memory_most_mib": 391.9
+      }
+     }
+    },
+    {
+     "rate": 4000,
+     "settings": {
+      "TARGETS": "http://gateway:8080,http://gateway-2:8080",
+      "MODEL": "chat",
+      "SECONDS": 20,
+      "MODE": "rate",
+      "RATE": 4000,
+      "VUS": 1000
+     },
+     "ok_ms": {
+      "med": 274.87556600000005,
+      "p(90)": 380.19172349999997,
+      "p(95)": 426.65054109999994,
+      "p(99)": 597.96204167,
+      "p(99.9)": 758.8536232210007,
+      "max": 784.570385,
+      "count": 65630,
+      "min": 0.545903
+     },
+     "first_byte_ms": {
+      "p(99)": 593.85801707,
+      "p(99.9)": 758.2207630250027,
+      "max": 784.531777,
+      "count": 65630,
+      "min": 0.527429,
+      "med": 273.868832,
+      "p(90)": 378.17258649999997,
+      "p(95)": 424.0763634
+     },
+     "results": {
+      "ok": 65630
+     },
+     "started_per_s": 3242.2475148519848,
+     "dropped": 14372,
+     "most_clients": 1000,
+     "containers": {
+      "control-plane": {
+       "cpu_mean": 12.6,
+       "cpu_most": 22.61,
+       "memory_most_mib": 137.9
+      },
+      "fake-provider": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.0,
+       "memory_most_mib": 0.0
+      },
+      "gateway": {
+       "cpu_mean": 85.4,
+       "cpu_most": 97.32,
+       "memory_most_mib": 145.9
+      },
+      "gateway-2": {
+       "cpu_mean": 84.8,
+       "cpu_most": 98.13,
+       "memory_most_mib": 137.7
+      },
+      "gateway-3": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.09,
+       "memory_most_mib": 10.6
+      },
+      "grafana": {
+       "cpu_mean": 0.7,
+       "cpu_most": 1.34,
+       "memory_most_mib": 192.1
+      },
+      "jaeger": {
+       "cpu_mean": 2.4,
+       "cpu_most": 14.28,
+       "memory_most_mib": 226.3
+      },
+      "postgres": {
+       "cpu_mean": 40.3,
+       "cpu_most": 72.71,
+       "memory_most_mib": 792.1
+      },
+      "prometheus": {
+       "cpu_mean": 0.4,
+       "cpu_most": 0.83,
+       "memory_most_mib": 43.7
+      },
+      "provider": {
+       "cpu_mean": 45.0,
+       "cpu_most": 52.26,
+       "memory_most_mib": 10.7
+      },
+      "proxy-dotnet": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.02,
+       "memory_most_mib": 15.0
+      },
+      "proxy-go": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.0,
+       "memory_most_mib": 2.7
+      },
+      "redis": {
+       "cpu_mean": 67.2,
+       "cpu_most": 78.32,
+       "memory_most_mib": 55.5
+      },
+      "tollgate-k6": {
+       "cpu_mean": 102.1,
+       "cpu_most": 131.88,
+       "memory_most_mib": 400.5
+      }
+     }
+    }
+   ]
+  },
+  {
+   "gateways": 3,
+   "steps": [
+    {
+     "rate": 500,
+     "settings": {
+      "TARGETS": "http://gateway:8080,http://gateway-2:8080,http://gateway-3:8080",
+      "MODEL": "chat",
+      "SECONDS": 20,
+      "MODE": "rate",
+      "RATE": 500,
+      "VUS": 1000
+     },
+     "ok_ms": {
+      "p(90)": 1.483821,
+      "p(95)": 2.30489,
+      "p(99)": 18.247116,
+      "p(99.9)": 100.23567200000412,
+      "max": 118.866863,
+      "count": 10001,
+      "min": 0.59728,
+      "med": 0.820359
+     },
+     "first_byte_ms": {
+      "p(90)": 1.336704,
+      "p(95)": 2.12613,
+      "p(99)": 17.750146,
+      "p(99.9)": 100.14135900000406,
+      "max": 118.790505,
+      "count": 10001,
+      "min": 0.547971,
+      "med": 0.742468
+     },
+     "results": {
+      "ok": 10001
+     },
+     "started_per_s": 500.00646293725265,
+     "dropped": 0,
+     "most_clients": 1000,
+     "containers": {
+      "control-plane": {
+       "cpu_mean": 2.0,
+       "cpu_most": 3.91,
+       "memory_most_mib": 134.9
+      },
+      "fake-provider": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.0,
+       "memory_most_mib": 0.0
+      },
+      "gateway": {
+       "cpu_mean": 11.1,
+       "cpu_most": 35.09,
+       "memory_most_mib": 104.5
+      },
+      "gateway-2": {
+       "cpu_mean": 8.5,
+       "cpu_most": 34.44,
+       "memory_most_mib": 103.2
+      },
+      "gateway-3": {
+       "cpu_mean": 7.9,
+       "cpu_most": 30.91,
+       "memory_most_mib": 55.0
+      },
+      "grafana": {
+       "cpu_mean": 0.5,
+       "cpu_most": 0.6,
+       "memory_most_mib": 192.2
+      },
+      "jaeger": {
+       "cpu_mean": 0.2,
+       "cpu_most": 0.42,
+       "memory_most_mib": 226.3
+      },
+      "postgres": {
+       "cpu_mean": 7.9,
+       "cpu_most": 49.64,
+       "memory_most_mib": 816.4
+      },
+      "prometheus": {
+       "cpu_mean": 0.4,
+       "cpu_most": 1.59,
+       "memory_most_mib": 43.8
+      },
+      "provider": {
+       "cpu_mean": 7.6,
+       "cpu_most": 9.22,
+       "memory_most_mib": 10.7
+      },
+      "proxy-dotnet": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.02,
+       "memory_most_mib": 15.0
+      },
+      "proxy-go": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.0,
+       "memory_most_mib": 2.7
+      },
+      "redis": {
+       "cpu_mean": 12.7,
+       "cpu_most": 15.83,
+       "memory_most_mib": 54.0
+      },
+      "tollgate-k6": {
+       "cpu_mean": 27.3,
+       "cpu_most": 48.45,
+       "memory_most_mib": 366.5
+      }
+     }
+    },
+    {
+     "rate": 1000,
+     "settings": {
+      "TARGETS": "http://gateway:8080,http://gateway-2:8080,http://gateway-3:8080",
+      "MODEL": "chat",
+      "SECONDS": 20,
+      "MODE": "rate",
+      "RATE": 1000,
+      "VUS": 1000
+     },
+     "ok_ms": {
+      "med": 0.846812,
+      "p(90)": 1.704796,
+      "p(95)": 2.890222,
+      "p(99)": 12.903635,
+      "p(99.9)": 77.7077500000001,
+      "max": 79.290924,
+      "count": 20001,
+      "min": 0.388773
+     },
+     "first_byte_ms": {
+      "min": 0.337061,
+      "med": 0.771768,
+      "p(90)": 1.590215,
+      "p(95)": 2.768558,
+      "p(99)": 12.505611,
+      "p(99.9)": 77.24277900000001,
+      "max": 78.343166,
+      "count": 20001
+     },
+     "results": {
+      "ok": 20001
+     },
+     "started_per_s": 999.8966797927125,
+     "dropped": 0,
+     "most_clients": 1000,
+     "containers": {
+      "control-plane": {
+       "cpu_mean": 3.7,
+       "cpu_most": 5.57,
+       "memory_most_mib": 138.3
+      },
+      "fake-provider": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.0,
+       "memory_most_mib": 0.0
+      },
+      "gateway": {
+       "cpu_mean": 16.3,
+       "cpu_most": 40.14,
+       "memory_most_mib": 106.1
+      },
+      "gateway-2": {
+       "cpu_mean": 16.7,
+       "cpu_most": 47.23,
+       "memory_most_mib": 104.3
+      },
+      "gateway-3": {
+       "cpu_mean": 14.9,
+       "cpu_most": 38.4,
+       "memory_most_mib": 61.6
+      },
+      "grafana": {
+       "cpu_mean": 0.5,
+       "cpu_most": 0.74,
+       "memory_most_mib": 192.4
+      },
+      "jaeger": {
+       "cpu_mean": 0.4,
+       "cpu_most": 1.08,
+       "memory_most_mib": 226.4
+      },
+      "postgres": {
+       "cpu_mean": 7.8,
+       "cpu_most": 10.35,
+       "memory_most_mib": 842.7
+      },
+      "prometheus": {
+       "cpu_mean": 0.3,
+       "cpu_most": 0.52,
+       "memory_most_mib": 43.9
+      },
+      "provider": {
+       "cpu_mean": 13.6,
+       "cpu_most": 16.48,
+       "memory_most_mib": 10.8
+      },
+      "proxy-dotnet": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.04,
+       "memory_most_mib": 15.0
+      },
+      "proxy-go": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.0,
+       "memory_most_mib": 2.7
+      },
+      "redis": {
+       "cpu_mean": 20.9,
+       "cpu_most": 24.72,
+       "memory_most_mib": 56.1
+      },
+      "tollgate-k6": {
+       "cpu_mean": 39.5,
+       "cpu_most": 65.58,
+       "memory_most_mib": 389.5
+      }
+     }
+    },
+    {
+     "rate": 1500,
+     "settings": {
+      "TARGETS": "http://gateway:8080,http://gateway-2:8080,http://gateway-3:8080",
+      "MODEL": "chat",
+      "SECONDS": 20,
+      "MODE": "rate",
+      "RATE": 1500,
+      "VUS": 1000
+     },
+     "ok_ms": {
+      "min": 0.45972,
+      "med": 1.657624,
+      "p(90)": 22.714351,
+      "p(95)": 34.649257,
+      "p(99)": 76.915618,
+      "p(99.9)": 105.56378600000018,
+      "max": 144.32478,
+      "count": 30001
+     },
+     "first_byte_ms": {
+      "min": 0.374249,
+      "med": 1.56509,
+      "p(90)": 22.225548,
+      "p(95)": 33.991492,
+      "p(99)": 76.824276,
+      "p(99.9)": 104.95160700000004,
+      "max": 106.22998,
+      "count": 30001
+     },
+     "results": {
+      "ok": 30001
+     },
+     "started_per_s": 1499.8701850631235,
+     "dropped": 0,
+     "most_clients": 1000,
+     "containers": {
+      "control-plane": {
+       "cpu_mean": 6.7,
+       "cpu_most": 9.37,
+       "memory_most_mib": 138.8
+      },
+      "fake-provider": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.0,
+       "memory_most_mib": 0.0
+      },
+      "gateway": {
+       "cpu_mean": 12.3,
+       "cpu_most": 33.0,
+       "memory_most_mib": 106.0
+      },
+      "gateway-2": {
+       "cpu_mean": 44.8,
+       "cpu_most": 62.23,
+       "memory_most_mib": 107.4
+      },
+      "gateway-3": {
+       "cpu_mean": 23.3,
+       "cpu_most": 59.41,
+       "memory_most_mib": 73.1
+      },
+      "grafana": {
+       "cpu_mean": 0.7,
+       "cpu_most": 1.55,
+       "memory_most_mib": 192.4
+      },
+      "jaeger": {
+       "cpu_mean": 0.7,
+       "cpu_most": 1.33,
+       "memory_most_mib": 226.5
+      },
+      "postgres": {
+       "cpu_mean": 22.4,
+       "cpu_most": 93.96,
+       "memory_most_mib": 873.9
+      },
+      "prometheus": {
+       "cpu_mean": 0.4,
+       "cpu_most": 1.28,
+       "memory_most_mib": 43.9
+      },
+      "provider": {
+       "cpu_mean": 25.1,
+       "cpu_most": 32.71,
+       "memory_most_mib": 10.8
+      },
+      "proxy-dotnet": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.04,
+       "memory_most_mib": 15.0
+      },
+      "proxy-go": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.0,
+       "memory_most_mib": 2.7
+      },
+      "redis": {
+       "cpu_mean": 36.8,
+       "cpu_most": 47.1,
+       "memory_most_mib": 62.0
+      },
+      "tollgate-k6": {
+       "cpu_mean": 59.4,
+       "cpu_most": 92.28,
+       "memory_most_mib": 399.8
+      }
+     }
+    },
+    {
+     "rate": 2000,
+     "settings": {
+      "TARGETS": "http://gateway:8080,http://gateway-2:8080,http://gateway-3:8080",
+      "MODEL": "chat",
+      "SECONDS": 20,
+      "MODE": "rate",
+      "RATE": 2000,
+      "VUS": 1000
+     },
+     "ok_ms": {
+      "p(99)": 140.38719183999999,
+      "p(99.9)": 161.0449120240002,
+      "max": 167.802675,
+      "count": 40002,
+      "min": 0.510342,
+      "med": 2.088007,
+      "p(90)": 37.26320500000002,
+      "p(95)": 66.64838094999995
+     },
+     "first_byte_ms": {
+      "max": 167.757055,
+      "count": 40002,
+      "min": 0.468778,
+      "med": 1.9727245,
+      "p(90)": 34.9093691,
+      "p(95)": 64.30308894999999,
+      "p(99)": 140.02018538999997,
+      "p(99.9)": 160.72463064300013
+     },
+     "results": {
+      "ok": 40002
+     },
+     "started_per_s": 1999.8266054046276,
+     "dropped": 0,
+     "most_clients": 1000,
+     "containers": {
+      "control-plane": {
+       "cpu_mean": 8.4,
+       "cpu_most": 13.42,
+       "memory_most_mib": 141.3
+      },
+      "fake-provider": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.0,
+       "memory_most_mib": 0.0
+      },
+      "gateway": {
+       "cpu_mean": 41.9,
+       "cpu_most": 68.4,
+       "memory_most_mib": 110.7
+      },
+      "gateway-2": {
+       "cpu_mean": 41.1,
+       "cpu_most": 66.51,
+       "memory_most_mib": 104.3
+      },
+      "gateway-3": {
+       "cpu_mean": 38.4,
+       "cpu_most": 66.83,
+       "memory_most_mib": 85.0
+      },
+      "grafana": {
+       "cpu_mean": 0.7,
+       "cpu_most": 0.88,
+       "memory_most_mib": 190.6
+      },
+      "jaeger": {
+       "cpu_mean": 0.9,
+       "cpu_most": 1.55,
+       "memory_most_mib": 226.5
+      },
+      "postgres": {
+       "cpu_mean": 27.2,
+       "cpu_most": 63.46,
+       "memory_most_mib": 925.8
+      },
+      "prometheus": {
+       "cpu_mean": 0.5,
+       "cpu_most": 2.0,
+       "memory_most_mib": 44.0
+      },
+      "provider": {
+       "cpu_mean": 33.4,
+       "cpu_most": 44.91,
+       "memory_most_mib": 10.7
+      },
+      "proxy-dotnet": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.09,
+       "memory_most_mib": 15.0
+      },
+      "proxy-go": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.0,
+       "memory_most_mib": 2.7
+      },
+      "redis": {
+       "cpu_mean": 50.6,
+       "cpu_most": 67.14,
+       "memory_most_mib": 63.0
+      },
+      "tollgate-k6": {
+       "cpu_mean": 67.7,
+       "cpu_most": 92.55,
+       "memory_most_mib": 414.5
+      }
+     }
+    },
+    {
+     "rate": 2500,
+     "settings": {
+      "TARGETS": "http://gateway:8080,http://gateway-2:8080,http://gateway-3:8080",
+      "MODEL": "chat",
+      "SECONDS": 20,
+      "MODE": "rate",
+      "RATE": 2500,
+      "VUS": 1000
+     },
+     "ok_ms": {
+      "min": 0.663893,
+      "med": 10.851007,
+      "p(90)": 202.13059159999997,
+      "p(95)": 255.2150528,
+      "p(99)": 319.0674927199998,
+      "p(99.9)": 428.71200240800476,
+      "max": 518.831315,
+      "count": 49945
+     },
+     "first_byte_ms": {
+      "min": 0.591426,
+      "med": 10.15133,
+      "p(90)": 197.95837739999996,
+      "p(95)": 252.93838619999997,
+      "p(99)": 313.6313740799998,
+      "p(99.9)": 393.8984085840001,
+      "max": 407.722615,
+      "count": 49945
+     },
+     "results": {
+      "ok": 49945
+     },
+     "started_per_s": 2496.8665978942336,
+     "dropped": 55,
+     "most_clients": 1000,
+     "containers": {
+      "control-plane": {
+       "cpu_mean": 12.3,
+       "cpu_most": 16.7,
+       "memory_most_mib": 148.7
+      },
+      "fake-provider": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.0,
+       "memory_most_mib": 0.0
+      },
+      "gateway": {
+       "cpu_mean": 59.0,
+       "cpu_most": 73.31,
+       "memory_most_mib": 113.4
+      },
+      "gateway-2": {
+       "cpu_mean": 54.8,
+       "cpu_most": 77.95,
+       "memory_most_mib": 106.8
+      },
+      "gateway-3": {
+       "cpu_mean": 55.7,
+       "cpu_most": 74.07,
+       "memory_most_mib": 100.9
+      },
+      "grafana": {
+       "cpu_mean": 1.0,
+       "cpu_most": 2.16,
+       "memory_most_mib": 191.2
+      },
+      "jaeger": {
+       "cpu_mean": 1.2,
+       "cpu_most": 1.74,
+       "memory_most_mib": 226.5
+      },
+      "postgres": {
+       "cpu_mean": 40.4,
+       "cpu_most": 86.55,
+       "memory_most_mib": 998.2
+      },
+      "prometheus": {
+       "cpu_mean": 0.5,
+       "cpu_most": 1.11,
+       "memory_most_mib": 44.0
+      },
+      "provider": {
+       "cpu_mean": 43.7,
+       "cpu_most": 50.74,
+       "memory_most_mib": 11.0
+      },
+      "proxy-dotnet": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.06,
+       "memory_most_mib": 15.0
+      },
+      "proxy-go": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.0,
+       "memory_most_mib": 2.7
+      },
+      "redis": {
+       "cpu_mean": 73.8,
+       "cpu_most": 95.02,
+       "memory_most_mib": 83.4
+      },
+      "tollgate-k6": {
+       "cpu_mean": 92.8,
+       "cpu_most": 122.05,
+       "memory_most_mib": 423.0
+      }
+     }
+    },
+    {
+     "rate": 3000,
+     "settings": {
+      "TARGETS": "http://gateway:8080,http://gateway-2:8080,http://gateway-3:8080",
+      "MODEL": "chat",
+      "SECONDS": 20,
+      "MODE": "rate",
+      "RATE": 3000,
+      "VUS": 1000
+     },
+     "ok_ms": {
+      "p(90)": 108.547707,
+      "p(95)": 236.10061174999998,
+      "p(99)": 356.08849799999996,
+      "p(99.9)": 479.65018675000124,
+      "max": 601.32187,
+      "count": 59126,
+      "min": 0.668191,
+      "med": 7.555645
+     },
+     "first_byte_ms": {
+      "med": 7.077152,
+      "p(90)": 104.43057300000001,
+      "p(95)": 229.836243,
+      "p(99)": 344.55169925,
+      "p(99.9)": 466.6136850000012,
+      "max": 598.341978,
+      "count": 59126,
+      "min": 0.582932
+     },
+     "results": {
+      "ok": 59126
+     },
+     "started_per_s": 2955.3131963946244,
+     "dropped": 873,
+     "most_clients": 1000,
+     "containers": {
+      "control-plane": {
+       "cpu_mean": 13.3,
+       "cpu_most": 17.27,
+       "memory_most_mib": 148.3
+      },
+      "fake-provider": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.0,
+       "memory_most_mib": 0.0
+      },
+      "gateway": {
+       "cpu_mean": 60.8,
+       "cpu_most": 78.92,
+       "memory_most_mib": 123.5
+      },
+      "gateway-2": {
+       "cpu_mean": 59.4,
+       "cpu_most": 74.1,
+       "memory_most_mib": 102.5
+      },
+      "gateway-3": {
+       "cpu_mean": 59.4,
+       "cpu_most": 76.16,
+       "memory_most_mib": 95.7
+      },
+      "grafana": {
+       "cpu_mean": 0.7,
+       "cpu_most": 0.94,
+       "memory_most_mib": 194.5
+      },
+      "jaeger": {
+       "cpu_mean": 2.2,
+       "cpu_most": 12.43,
+       "memory_most_mib": 226.6
+      },
+      "postgres": {
+       "cpu_mean": 40.5,
+       "cpu_most": 78.47,
+       "memory_most_mib": 1078.3
+      },
+      "prometheus": {
+       "cpu_mean": 0.4,
+       "cpu_most": 1.02,
+       "memory_most_mib": 44.2
+      },
+      "provider": {
+       "cpu_mean": 42.8,
+       "cpu_most": 50.26,
+       "memory_most_mib": 13.4
+      },
+      "proxy-dotnet": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.06,
+       "memory_most_mib": 15.0
+      },
+      "proxy-go": {
+       "cpu_mean": 0.0,
+       "cpu_most": 0.0,
+       "memory_most_mib": 2.7
+      },
+      "redis": {
+       "cpu_mean": 68.6,
+       "cpu_most": 83.68,
+       "memory_most_mib": 87.7
+      },
+      "tollgate-k6": {
+       "cpu_mean": 101.1,
+       "cpu_most": 139.2,
+       "memory_most_mib": 439.0
+      }
+     }
+    }
+   ]
+  },
+  {
+   "gateways": 3,
+   "limit": "600 requests a minute, 20 at once",
+   "at_most": 620.0,
+   "settings": {
+    "TARGETS": "http://gateway:8080,http://gateway-2:8080,http://gateway-3:8080",
+    "MODEL": "chat",
+    "SECONDS": 60,
+    "MODE": "rate",
+    "RATE": 100
+   },
+   "ok_ms": {
+    "p(90)": 1.7412066000000004,
+    "p(95)": 1.9172678,
+    "p(99)": 2.6157814999999998,
+    "p(99.9)": 10.379064864000068,
+    "max": 11.051172,
+    "count": 619,
+    "min": 1.01446,
+    "med": 1.521898
+   },
+   "first_byte_ms": {
+    "p(90)": 1.617149,
+    "p(95)": 1.7682415999999999,
+    "p(99)": 2.4417517600000003,
+    "p(99.9)": 10.221277778000074,
+    "max": 10.960949,
+    "count": 619,
+    "min": 0.931067,
+    "med": 1.408773
+   },
+   "results": {
+    "ok": 619,
+    "429 rate_limited": 5382
+   },
+   "started_per_s": 100.01476790463404,
+   "dropped": 0,
+   "most_clients": 200,
+   "containers": {
+    "control-plane": {
+     "cpu_mean": 1.2,
+     "cpu_most": 1.98,
+     "memory_most_mib": 145.5
+    },
+    "fake-provider": {
+     "cpu_mean": 0.0,
+     "cpu_most": 0.0,
+     "memory_most_mib": 0.0
+    },
+    "gateway": {
+     "cpu_mean": 2.2,
+     "cpu_most": 6.94,
+     "memory_most_mib": 77.6
+    },
+    "gateway-2": {
+     "cpu_mean": 2.2,
+     "cpu_most": 7.78,
+     "memory_most_mib": 99.6
+    },
+    "gateway-3": {
+     "cpu_mean": 2.2,
+     "cpu_most": 8.26,
+     "memory_most_mib": 81.2
+    },
+    "grafana": {
+     "cpu_mean": 0.6,
+     "cpu_most": 1.48,
+     "memory_most_mib": 194.5
+    },
+    "jaeger": {
+     "cpu_mean": 0.1,
+     "cpu_most": 0.27,
+     "memory_most_mib": 226.6
+    },
+    "postgres": {
+     "cpu_mean": 4.3,
+     "cpu_most": 76.24,
+     "memory_most_mib": 1082.4
+    },
+    "prometheus": {
+     "cpu_mean": 0.3,
+     "cpu_most": 1.29,
+     "memory_most_mib": 44.6
+    },
+    "provider": {
+     "cpu_mean": 0.3,
+     "cpu_most": 0.4,
+     "memory_most_mib": 13.4
+    },
+    "proxy-dotnet": {
+     "cpu_mean": 0.0,
+     "cpu_most": 0.22,
+     "memory_most_mib": 15.1
+    },
+    "proxy-go": {
+     "cpu_mean": 0.0,
+     "cpu_most": 0.0,
+     "memory_most_mib": 2.7
+    },
+    "redis": {
+     "cpu_mean": 3.3,
+     "cpu_most": 3.75,
+     "memory_most_mib": 81.0
+    },
+    "tollgate-k6": {
+     "cpu_mean": 8.0,
+     "cpu_most": 13.7,
+     "memory_most_mib": 90.6
+    }
+   }
+  }
+ ]
+}

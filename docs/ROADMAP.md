@@ -153,6 +153,6 @@ Checked on the development machine on 2026-12-23.
 | Docker | 24.0.6, daemon not running | Running, current version | Phase 2 |
 | `golangci-lint` | Missing | Installed | Phase 2 |
 | .NET SDK | 8.0.203 and a 10.0.400 preview | 10.0 stable | Phase 4 |
-| k6 | 0.46.0 | Current version | Phase 7 |
+| k6 | 0.46.0 | Current version. 2.4.0 runs in Docker | Phase 7 |
 | kubectl | 1.27.2 | Within one minor version of the cluster | Phase 9 |
 | Helm, kind | Missing | Installed | Phase 9 |
