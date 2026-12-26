@@ -18,6 +18,23 @@
           "input_micro_usd_per_mtok": 1000000,
           "output_micro_usd_per_mtok": 4000000
         }
+      },
+      {
+        "id": "d_2",
+        "provider": "openai",
+        "region": "eu",
+        "base_url": "https://api.example.com",
+        "upstream_model": "model-2",
+        "credential_ref": "openai-eu",
+        "retention": "30d",
+        "context_tokens": 128000,
+        "capabilities": [
+          "tools"
+        ],
+        "price": {
+          "input_micro_usd_per_mtok": 1000000,
+          "output_micro_usd_per_mtok": 4000000
+        }
       }
     ],
     "aliases": [
@@ -205,9 +222,9 @@
       ]
     },
     {
-      "name": "strategy without an implementation",
+      "name": "unknown strategy",
       "path": "aliases/0/strategy",
-      "value": "latency"
+      "value": "random"
     },
     {
       "name": "no output limit",
@@ -228,7 +245,7 @@
           "priority": 1
         },
         {
-          "id": "d_1",
+          "id": "d_2",
           "priority": 2
         }
       ]
@@ -236,7 +253,78 @@
     {
       "name": "unknown target",
       "path": "aliases/0/deployments/0/id",
-      "value": "d_2"
+      "value": "d_3"
+    },
+    {
+      "name": "priority strategy with no target",
+      "path": "aliases/0",
+      "value": {
+        "name": "chat",
+        "strategy": "priority",
+        "default_max_output_tokens": 1024,
+        "retry_uncertain": false,
+        "deployments": []
+      }
+    },
+    {
+      "name": "one deployment twice",
+      "path": "aliases/0",
+      "value": {
+        "name": "chat",
+        "strategy": "priority",
+        "default_max_output_tokens": 1024,
+        "retry_uncertain": false,
+        "deployments": [
+          {
+            "id": "d_1",
+            "priority": 1
+          },
+          {
+            "id": "d_1",
+            "priority": 2
+          }
+        ]
+      }
+    },
+    {
+      "name": "unknown second target",
+      "path": "aliases/0",
+      "value": {
+        "name": "chat",
+        "strategy": "priority",
+        "default_max_output_tokens": 1024,
+        "retry_uncertain": false,
+        "deployments": [
+          {
+            "id": "d_1",
+            "priority": 1
+          },
+          {
+            "id": "d_3",
+            "priority": 2
+          }
+        ]
+      }
+    },
+    {
+      "name": "priority zero",
+      "path": "aliases/0",
+      "value": {
+        "name": "chat",
+        "strategy": "priority",
+        "default_max_output_tokens": 1024,
+        "retry_uncertain": false,
+        "deployments": [
+          {
+            "id": "d_1",
+            "priority": 1
+          },
+          {
+            "id": "d_2",
+            "priority": 0
+          }
+        ]
+      }
     }
   ],
   "stricter_in_dotnet": [
@@ -249,7 +337,8 @@
     {"name": "uppercase id", "path": "deployments/0/id", "value": "D_1"},
     {"name": "uppercase region", "path": "deployments/0/region", "value": "EU"},
     {"name": "alias name with a space", "path": "aliases/0/name", "value": "chat default"},
-    {"name": "priority zero", "path": "aliases/0/deployments/0/priority", "value": 0},
+    {"name": "no target list", "path": "aliases/0/deployments", "value": null},
+    {"name": "null target", "path": "aliases/0/deployments/0", "value": null},
     {"name": "null alias", "path": "aliases/0", "value": null}
   ]
 }

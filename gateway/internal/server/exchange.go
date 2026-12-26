@@ -2,6 +2,7 @@ package server
 
 import (
 	"crypto/rand"
+	"encoding/json/v2"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -46,7 +47,9 @@ type exchange struct {
 	status, providerStatus     int
 	stream                     bool
 	key                        *policy.Key
-	route                      policy.Route
+	decision                   policy.Decision    // every deployment that was considered
+	deployment                 *policy.Deployment // the chosen one, or nil
+	measured                   bool               // the answer was timed
 	usage                      *api.Usage
 	reserved                   *admission.Request // nil if nothing was reserved
 	unexecuted                 bool               // the provider surely did not run the request
@@ -89,9 +92,12 @@ func (ex *exchange) record(operation string, started time.Time) {
 		attributes = append(attributes,
 			slog.String("tenant_id", ex.key.TenantID), slog.String("project_id", ex.key.ProjectID), slog.String("key_id", ex.key.ID))
 	}
-	if ex.route.Alias != nil {
+	if alias := ex.decision.Alias; alias != nil {
 		attributes = append(attributes,
-			slog.String("alias", ex.route.Alias.Name), slog.String("deployment", ex.route.Deployment.ID))
+			slog.String("alias", alias.Name), slog.String("strategy", alias.Strategy), slog.Any("route", steps(ex.decision)))
+	}
+	if ex.deployment != nil {
+		attributes = append(attributes, slog.String("deployment", ex.deployment.ID))
 	}
 	if ex.providerStatus != 0 {
 		attributes = append(attributes, slog.Int("provider_status", ex.providerStatus))
@@ -127,6 +133,12 @@ func spanAttribute(a slog.Attr) attribute.KeyValue {
 		return key.Int64(a.Value.Int64())
 	case slog.KindBool:
 		return key.Bool(a.Value.Bool())
+	case slog.KindAny: // a list, which a span cannot hold
+		text, err := json.Marshal(a.Value.Any())
+		if err != nil {
+			panic(err) // only our own plain structs get here
+		}
+		return key.String(string(text))
 	default:
 		return key.String(a.Value.String())
 	}

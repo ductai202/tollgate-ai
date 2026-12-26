@@ -1,0 +1,48 @@
+# 0015: One circuit and one retry budget per deployment, in each gateway
+
+- Status: Accepted on 2026-12-26
+- Date: 2026-12-26
+
+## Context
+
+Retries help with a short failure and hurt in a long one: three attempts for each request triple the load on a provider that is already in trouble. Each attempt can also cost money.
+
+## Decision
+
+Each gateway keeps, for each deployment, a circuit and a retry budget. The circuit opens when half of at least 10 calls in 30 seconds failed, and at once if the account has no funds or the credential is refused. It closes after 3 successful probes, sent one at a time. Second and third attempts may be at most 10% of the requests of a deployment, with a minimum of 10 a minute.
+
+## Alternatives considered
+
+- **Only a maximum number of attempts.**
+- **Only a circuit.**
+- **Share the state through Redis.**
+- **Use a library.**
+
+## Advantages
+
+- In an outage, load grows by about 10%, not by 200%.
+- After about 10 failed calls, requests go directly to the next deployment, without a failed attempt first.
+- An account without funds is left at the first answer, because time does not repair it.
+- A provider that recovers gets one request at a time first.
+
+## Trade-offs
+
+| Alternative | What it does better | Why we did not choose it |
+| --- | --- | --- |
+| Only a maximum | Simple | Triples the load in an outage |
+| Only a circuit | No budget to explain | Does not limit retries when less than half of the calls fail |
+| Shared state | All gateways react together | Redis would decide about the health of providers, and one gateway with a bad network would close a provider for all |
+| Library | Less code to write | The rules for what counts, funds, and `retry-after` are our own. What is left is small |
+
+We accept that in a partial outage some clients see an error although another deployment would have worked.
+
+## Implementation
+
+Designed, not built. Planned for Phase 6c: see [Routing and Resilience](../architecture/routing-and-resilience.md#6c-staying-away-from-what-is-broken).
+
+The numbers are first values, chosen without a measurement. Phase 7 tests them under load.
+
+## Consequences
+
+- A gateway with little traffic may never open a circuit, and relies on the retry budget.
+- A restarted gateway forgets what it knew, and learns it again.

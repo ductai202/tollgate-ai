@@ -1,0 +1,23 @@
+sequenceDiagram
+  autonumber
+  participant C as Client
+  participant G as Gateway
+  participant R as Redis
+  participant A as Deployment A
+  participant B as Deployment B
+  C->>G: Streaming request
+  G->>G: Decide: A, then B
+  G->>R: Admit attempt 1: request, lease, tokens, money
+  G->>A: Call
+  A-->>G: Role only, held back
+  Note over A: Fails before any text
+  G->>R: Close attempt 1
+  Note over G: May it be repeated?<br/>Kind of failure, alias, budget, deadline
+  G->>R: Admit attempt 2: lease, tokens, money
+  G->>B: Call
+  B-->>G: First text
+  G-->>C: Role and text of B
+  Note over C,G: Content commit:<br/>from here, no other attempt
+  B-->>G: Rest of the answer
+  G-->>C: Rest, then [DONE]
+  G->>R: Close attempt 2

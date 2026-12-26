@@ -18,11 +18,11 @@ func (ex *exchange) admit(key *policy.Key, input, output int64) *api.Error {
 	if gate == nil {
 		return nil
 	}
-	price := ex.route.Deployment.Price
+	price := ex.deployment.Price
 	request := admission.Request{
 		Attempt: admission.Attempt{
 			RequestID: ex.requestID, Number: 1, TenantID: key.TenantID, ProjectID: key.ProjectID, KeyID: key.ID,
-			Alias: ex.route.Alias.Name, DeploymentID: ex.route.Deployment.ID, PriceVersion: price.Version, PolicyVersion: ex.snapshot.Version,
+			Alias: ex.decision.Alias.Name, DeploymentID: ex.deployment.ID, PriceVersion: price.Version, PolicyVersion: ex.snapshot.Version,
 			InputTokens: input, OutputTokens: output,
 		},
 		Scopes: ex.snapshot.LimitsFor(key),
@@ -76,7 +76,7 @@ func (ex *exchange) result() *admission.Result {
 	if input, output, ok := ex.usage.Counts(); ok {
 		result.Kind, result.Basis = admission.Settlement, admission.ProviderReported
 		result.InputTokens, result.OutputTokens = min(input, admission.MostTokens), min(output, admission.MostTokens)
-		result.Cost = ex.route.Deployment.Price.Cost(result.InputTokens, result.OutputTokens)
+		result.Cost = ex.deployment.Price.Cost(result.InputTokens, result.OutputTokens)
 	}
 	return result
 }

@@ -156,7 +156,7 @@ func priced(snapshot string) string {
 
 func TestTokenCountsStayInTheContract(t *testing.T) {
 	attempt := admission.Attempt{InputTokens: 1, OutputTokens: 2}
-	ex := &exchange{reserved: &admission.Request{Attempt: attempt}, outcome: outcomeCompleted, route: policy.Route{Deployment: &policy.Deployment{}}}
+	ex := &exchange{reserved: &admission.Request{Attempt: attempt}, outcome: outcomeCompleted, deployment: &policy.Deployment{}}
 	for reported, want := range map[int64][2]int64{math.MaxInt64: {admission.MostTokens, admission.MostTokens}, -5: {1, 2}, 7: {7, 7}} {
 		ex.usage = &api.Usage{PromptTokens: &reported, CompletionTokens: &reported}
 		if got := ex.result(); got.InputTokens != want[0] || got.OutputTokens != want[1] {
@@ -195,16 +195,23 @@ func TestARequestThatWasNeverSentCostsNothing(t *testing.T) {
 	h := start(t, options{gate: gate, snapshot: priced})
 	h.policies.Current().Deployments[0].BaseURL = "https://" + silent.Addr().String()
 	const runs = 40
+	ctx, leave := context.WithCancel(t.Context())
+	defer leave()
 	var clients sync.WaitGroup
 	for i := range runs {
 		clients.Go(func() {
-			ctx, leave := context.WithTimeout(t.Context(), 200*time.Millisecond)
-			defer leave()
 			if resp, err := h.client.Do(h.request(ctx, chatBody(i%4 != 0, "hi", ""))); err == nil {
 				_ = resp.Body.Close()
 			}
 		})
 	}
+	eventually(t, "all reservations", func() bool {
+		gate.mu.Lock()
+		defer gate.mu.Unlock()
+		return len(gate.admitted) == runs
+	})
+	time.Sleep(100 * time.Millisecond) // some are now connecting, and others wait for the handshake
+	leave()
 	clients.Wait()
 	eventually(t, "settlements", func() bool { return len(gate.settled()) == runs })
 	for _, s := range gate.settled() {

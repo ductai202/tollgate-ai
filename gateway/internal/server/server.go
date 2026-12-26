@@ -72,6 +72,7 @@ type Server struct {
 	tracer      trace.Tracer
 	traces      propagation.TextMapPropagator
 	upstream    *http.Client
+	speeds      *speeds
 	public      *http.Server
 	ready       atomic.Bool
 	life        context.Context // cancelled when the drain window ends
@@ -107,6 +108,7 @@ func New(config Config, policies *policy.Store, credentials Credentials, gate Ga
 		tracer:      tracers.Tracer("github.com/ductai202/tollgate-ai/gateway"),
 		traces:      propagation.TraceContext{},
 		upstream:    newUpstreamClient(config),
+		speeds:      newSpeeds(),
 		settling:    make(chan struct{}, mostUnsettled),
 		doubtful:    make(chan struct{}, mostUnsettled/10),
 	}

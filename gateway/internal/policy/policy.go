@@ -17,13 +17,6 @@ import (
 	"time"
 )
 
-var (
-	// ErrModelNotAllowed covers unknown aliases too, so callers cannot probe for names.
-	ErrModelNotAllowed = errors.New("policy: model not allowed")
-	// ErrRegionNotAllowed means tenant residency or retention rules exclude the deployment.
-	ErrRegionNotAllowed = errors.New("policy: region or retention not allowed")
-)
-
 var capabilities = []string{
 	"tools", "tool_choice_forced", "parallel_tool_calls", "strict_tools",
 	"temperature", "top_p", "seed", "frequency_penalty", "presence_penalty",
@@ -161,6 +154,17 @@ func (d *Deployment) Supports(capability string) bool {
 // NeedsCredential reports whether calls must carry a provider secret.
 func (d *Deployment) NeedsCredential() bool { return d.Provider != "fake" }
 
+// Unusable says why this gateway cannot call the deployment at this moment, or
+// returns an empty text.
+func (d *Deployment) Unusable(credential func(ref string) (string, error)) string {
+	if d.Blocked == "" && d.NeedsCredential() {
+		if _, err := credential(d.CredentialRef); err != nil {
+			return err.Error()
+		}
+	}
+	return d.Blocked
+}
+
 // Unusable is a deployment that this gateway cannot call.
 type Unusable struct {
 	ID     string `json:"deployment"`
@@ -172,24 +176,11 @@ type Unusable struct {
 func (s *Snapshot) Unusable(credential func(ref string) (string, error)) []Unusable {
 	off := []Unusable{}
 	for i := range s.Deployments {
-		d := &s.Deployments[i]
-		reason := d.Blocked
-		if reason == "" && d.NeedsCredential() {
-			if _, err := credential(d.CredentialRef); err != nil {
-				reason = err.Error()
-			}
-		}
-		if reason != "" {
-			off = append(off, Unusable{d.ID, reason})
+		if reason := s.Deployments[i].Unusable(credential); reason != "" {
+			off = append(off, Unusable{s.Deployments[i].ID, reason})
 		}
 	}
 	return off
-}
-
-// Route is the outcome of resolving an alias.
-type Route struct {
-	Alias      *Alias
-	Deployment *Deployment
 }
 
 // Parse decodes and validates a snapshot. It refuses policy that this version
@@ -313,17 +304,32 @@ func (d *Deployment) validate(options Options) error {
 }
 
 func (s *Snapshot) validateAlias(a *Alias) error {
-	if a.Strategy != "static" {
+	switch a.Strategy {
+	case Static:
+		if len(a.Deployments) != 1 {
+			return errors.New("static aliases need exactly one deployment")
+		}
+	case Priority, Cost, Latency:
+		if len(a.Deployments) < 1 || len(a.Deployments) > mostTargets {
+			return fmt.Errorf("an alias needs 1 to %d deployments", mostTargets)
+		}
+	default:
 		return fmt.Errorf("strategy %q is not implemented by this version of the gateway", a.Strategy)
-	}
-	if len(a.Deployments) != 1 {
-		return errors.New("static aliases need exactly one deployment")
 	}
 	if a.DefaultMaxOutputTokens < 1 {
 		return errors.New("default_max_output_tokens must be positive")
 	}
-	if s.deployments[a.Deployments[0].ID] == nil {
-		return fmt.Errorf("unknown deployment %q", a.Deployments[0].ID)
+	seen := map[string]bool{}
+	for _, target := range a.Deployments {
+		switch {
+		case s.deployments[target.ID] == nil:
+			return fmt.Errorf("unknown deployment %q", target.ID)
+		case seen[target.ID]:
+			return fmt.Errorf("deployment %q is listed twice", target.ID)
+		case target.Priority < 1:
+			return fmt.Errorf("deployment %q needs a priority of 1 or more", target.ID)
+		}
+		seen[target.ID] = true
 	}
 	return nil
 }
@@ -411,19 +417,4 @@ func (s *Snapshot) Authenticate(token string, now time.Time) (*Key, bool) {
 		return nil, false
 	}
 	return key, true
-}
-
-// Resolve maps a model alias to a deployment the key's tenant may use.
-func (s *Snapshot) Resolve(key *Key, model string) (Route, error) {
-	alias := s.aliases[model]
-	if alias == nil || !slices.Contains(key.Aliases, model) {
-		return Route{}, ErrModelNotAllowed
-	}
-	deployment := s.deployments[alias.Deployments[0].ID]
-	tenant := s.tenants[key.TenantID]
-	if !slices.Contains(tenant.AllowedRegions, deployment.Region) ||
-		!slices.Contains(tenant.AllowedRetention, deployment.Retention) {
-		return Route{}, ErrRegionNotAllowed
-	}
-	return Route{Alias: alias, Deployment: deployment}, nil
 }

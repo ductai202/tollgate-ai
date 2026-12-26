@@ -10,6 +10,9 @@ namespace Tollgate.ControlPlane.Routing;
 public static partial class RoutingRules
 {
     private const long MostTokens = 100_000_000, HighestPrice = 10_000_000_000;
+    private const int MostTargets = 10;
+
+    private static readonly string[] Strategies = ["static", "priority", "cost", "latency"];
 
     private static readonly string[] Everything =
     [
@@ -71,10 +74,13 @@ public static partial class RoutingRules
             return;
         }
         input.Check($"{at}.name", IsAliasName(a.Name), "Use 1 to 64 lowercase letters, digits, dots, hyphens, or underscores.")
-            .Check($"{at}.strategy", a.Strategy == "static", "Only static is supported today.")
+            .Check($"{at}.strategy", Strategies.Contains(a.Strategy), $"Use {string.Join(", ", Strategies)}.")
             .Check($"{at}.default_max_output_tokens", a.DefaultMaxOutputTokens is >= 1 and <= MostTokens, $"Use 1 to {MostTokens}.")
-            .Check($"{at}.deployments", a.Deployments is [{ Priority: >= 1 } target] && document.Deployments.Any(d => d?.Id == target.Id),
-                "A static alias needs exactly one existing deployment, with a priority of 1 or more.");
+            .Check($"{at}.deployments", a.Deployments is { Count: >= 1 and <= MostTargets } targets
+                    && (a.Strategy != "static" || targets.Count == 1)
+                    && targets.All(t => t is { Priority: >= 1 } && document.Deployments.Any(d => d?.Id == t.Id))
+                    && Unique(targets, t => t.Id),
+                $"Use 1 to {MostTargets} different existing deployments, each with a priority of 1 or more. A static alias takes exactly one.");
     }
 
     public static bool IsAliasName(string name) => AliasName().IsMatch(name);
