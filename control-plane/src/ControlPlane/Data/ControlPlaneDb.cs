@@ -27,6 +27,9 @@ public sealed class ControlPlaneDb(DbContextOptions<ControlPlaneDb> options) : D
     /// <summary>True after a save that changed something a snapshot is made from.</summary>
     public bool PolicyChanged { get; private set; }
 
+    /// <summary>Runs after the commit of an admin request, for what may only be counted then.</summary>
+    public Action? Committed { get; set; }
+
     /// <summary>Limits the current transaction to one tenant. The setting ends with it.</summary>
     public async Task UseTenantAsync(string id, CancellationToken cancel)
     {

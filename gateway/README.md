@@ -54,7 +54,13 @@ All options are listed in [`internal/fakeprovider/provider.go`](internal/fakepro
 | `TOLLGATE_CREDENTIALS_DIR` | None | Directory with one file per `credential_ref`. Required for a real provider. Read for each call, so a secret can be added or replaced at any time |
 | `TOLLGATE_LISTEN` | `:8080` | Public API |
 | `TOLLGATE_OPS_LISTEN` | `:8081` | `/livez`, `/readyz`, and `/policy`. Keep it internal |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | None | Turns on trace export over OTLP/HTTP |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | None | Sends traces and metrics over OTLP/HTTP to one address |
+| `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | None | Sends only traces, to exactly this address |
+| `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` | None | Sends only metrics, to exactly this address |
+| `OTEL_TRACES_SAMPLER` | One trace in ten | A [standard sampler](https://opentelemetry.io/docs/languages/sdk-configuration/general/), such as `always_on` for development |
+| `OTEL_METRIC_EXPORT_INTERVAL` | `15000` | Milliseconds between two exports of metrics |
+
+If nobody receives the telemetry, requests go on, and the log says so at most once a minute.
 
 ## Which policy is in force?
 
@@ -86,6 +92,28 @@ The log line of each request has a `route`: the usable deployments in the order 
 If half of at least 10 calls in 30 seconds fail, the gateway stops calling the deployment for a while. It stops at once if the account has no funds, or if the provider refuses the credential. The log says `circuit opened`, with the counts and the time, and later `circuit closed`. Each gateway decides for itself, and a restart forgets it. The numbers are in the [design](../docs/architecture/routing-and-resilience.md#6c-staying-away-from-what-is-broken).
 
 After you repair an account or a credential, the gateway finds out by itself in 2 to 3 minutes at most.
+
+## Metrics
+
+| Metric | Labels | Meaning |
+| --- | --- | --- |
+| `tollgate.requests` | `alias`, `stream`, `outcome`, `error_code` | Finished chat requests |
+| `tollgate.requests.active` | `stream` | Chat requests that are running |
+| `tollgate.request.duration` | `alias`, `stream` | Whole request |
+| `tollgate.overhead` | `stream` | Time until the answer, or its first part, without the client's upload, the provider, and pauses before a retry |
+| `tollgate.first_output` | `deployment` | From the call of the provider to the first output of a stream |
+| `tollgate.provider.calls` | `deployment`, `outcome`, `kind` | Finished calls. `kind` is `first`, `retry`, or `fallback` |
+| `tollgate.provider.duration` | `deployment`, `stream` | Whole call |
+| `tollgate.circuit.state` | `deployment` | 0 closed, 1 probing, 2 open. Only for deployments that were called |
+| `tollgate.tokens` | `alias`, `deployment`, `direction`, `basis` | Charged tokens |
+| `tollgate.cost.micro_usd` | `alias`, `deployment`, `basis` | Charged money. The ledger is the exact source |
+| `tollgate.cost.ratio` | `deployment` | Real cost divided by the estimate |
+| `tollgate.admissions.refused` | `reason` | Attempts that a limit or a problem with Redis stopped |
+| `tollgate.redis.duration` | `operation`, `result` | Questions to the counters |
+| `tollgate.settlements.waiting` | None | Reservations that could not be closed yet |
+| `tollgate.policy.age` | None | Seconds since the control plane confirmed the policy |
+
+The metrics of the Go runtime are sent too. A tenant, a key, or a request is never a label. If the client asks for an unknown model, `alias` is `none`, so nobody can create new series from outside.
 
 ## Test
 

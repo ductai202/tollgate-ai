@@ -19,7 +19,8 @@ public static class BudgetCounters
     /// <param name="Marked">False if Redis has lost its data. Gateways admit nobody until the mark is back.</param>
     /// <param name="Month">The current month, by the clock of Redis, as in the scripts of the gateway.</param>
     /// <param name="Deleted">How many events were ever deleted from the stream. If it changes, another recorder was here.</param>
-    public sealed record State(bool Marked, string Month, long Waiting, long Deleted);
+    /// <param name="Oldest">How long the oldest waiting event is in the stream, by the clock of Redis.</param>
+    public sealed record State(bool Marked, string Month, long Waiting, long Deleted, TimeSpan Oldest);
 
     /// <param name="Scope">For example <c>project:prj_1</c>.</param>
     /// <param name="Spent">In whole micro-USD. Text, because Lua would round a large number.</param>
@@ -28,17 +29,21 @@ public static class BudgetCounters
     /// <summary>KEYS: the mark, the stream.</summary>
     private const string Stream = """
         local function stream()
-          if redis.call('EXISTS', KEYS[2]) == 0 then return 0, 0 end
+          if redis.call('EXISTS', KEYS[2]) == 0 then return 0, 0, false end
           local info, fields = redis.call('XINFO', 'STREAM', KEYS[2]), {}
           for i = 1, #info, 2 do fields[info[i]] = info[i + 1] end
-          return fields['length'], fields['entries-added'] - fields['length']
+          local first = fields['first-entry']
+          -- An ID starts with the time in ms at which the event was added.
+          return fields['length'], fields['entries-added'] - fields['length'], first and tonumber(string.match(first[1], '^%d+'))
         end
 
         """;
 
     private const string LookScript = Stream + """
-        local waiting, deleted = stream()
-        return { redis.call('EXISTS', KEYS[1]), redis.call('TIME')[1], waiting, deleted }
+        local waiting, deleted, oldest = stream()
+        local now = redis.call('TIME')
+        local age = oldest and now[1] * 1000 + math.floor(now[2] / 1000) - oldest or 0
+        return { redis.call('EXISTS', KEYS[1]), now[1], waiting, deleted, age }
         """;
 
     /// <summary>
@@ -96,7 +101,7 @@ public static class BudgetCounters
     {
         var answer = (RedisResult[])(await redis.ScriptEvaluateAsync(LookScript, Keys, flags: CommandFlags.NoScriptCache))!;
         var month = DateTimeOffset.FromUnixTimeSeconds((long)answer[1]).ToString("yyyyMM", CultureInfo.InvariantCulture);
-        return new((bool)answer[0], month, (long)answer[2], (long)answer[3]);
+        return new((bool)answer[0], month, (long)answer[2], (long)answer[3], TimeSpan.FromMilliseconds((long)answer[4]));
     }
 
     /// <summary>

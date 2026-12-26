@@ -95,8 +95,10 @@ func (ex *exchange) try(ctx context.Context, at *attempt) *failure {
 			span.SetStatus(codes.Error, at.outcome)
 		}
 		span.End()
+		took := time.Since(started)
+		ex.countCall(at, took)
 		if !at.measured {
-			ex.learnFailure(at, time.Since(started))
+			ex.learnFailure(at, took)
 		}
 		switch {
 		case at.outcome == outcomeCompleted:
@@ -200,6 +202,7 @@ func backoff(repeat int, atLeast time.Duration) time.Duration {
 // pause waits, while the client of a stream still gets its keep-alive comments. It
 // returns how the request ends if it must not go on.
 func (ex *exchange) pause(ctx context.Context, wait time.Duration, failed *failure) *failure {
+	defer ex.waitedSince(time.Now())
 	timer := time.NewTimer(wait)
 	defer timer.Stop()
 	for {

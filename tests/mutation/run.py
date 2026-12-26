@@ -3,6 +3,7 @@
 Each mutation replaces one piece of source through `go test -overlay`, so the
 working tree is never modified. Needs Docker, because each worker gets its own Redis:
 a broken sweeper would spoil the tests of its neighbours. Usage: python tests/mutation/run.py [name ...]
+or --shard 1/4 for one of four equal parts.
 """
 
 import json
@@ -27,6 +28,7 @@ ROUTE, ROUTING = "internal/policy/route.go", "internal/server/routing.go"
 CIRCUIT = "internal/server/circuit.go"
 ERRORS = "internal/server/errors.go"
 ATTEMPTS = "internal/server/attempts.go"
+METRICS, TELEMETRY = "internal/server/metrics.go", "cmd/gateway/telemetry.go"
 POLICY, REQUEST, SSE = "internal/policy/policy.go", "internal/api/request.go", "internal/sse/reader.go"
 
 # name: (what it breaks, file, original, replacement)
@@ -147,7 +149,7 @@ MUTATIONS = {
     "no-request-deadline": ("FS-12", CHAT, "s.config.RequestTimeout, errDeadline", "time.Hour, errDeadline"),
     "abandon-on-shutdown": ("FS-21", SERVER, "\ts.endLife()\n", ""),
     "no-drain": ("FS-21", SERVER, "err := s.public.Shutdown(drain)", "s.endLife()\n\terr := s.public.Shutdown(drain)"),
-    "leak-provider-text": ("T-10", CHAT, "return refusal(resp, at.adapter)", "raw, _ := io.ReadAll(resp.Body)\n\t\treturn broken(errProvider(string(raw), false))"),
+    "leak-provider-text": ("T-10", CHAT, "failed := refusal(resp, at.adapter)\n\t\tex.waitedSince(started)\n\t\treturn failed", "raw, _ := io.ReadAll(resp.Body)\n\t\treturn broken(errProvider(string(raw), false))"),
     "wrong-policy-version": ("INV-13", EXCHANGE, 'slog.Int64("policy_version", ex.snapshot.Version)', 'slog.Int64("policy_version", 0)'),
     "http-for-real-provider": ("T-05", POLICY, '(u.Scheme != "http" || d.Provider != "fake")', 'u.Scheme != "http"'),
     "claim-impossible": ("INV-11", POLICY, "if slices.Contains(cannot, c) {", "if false && slices.Contains(cannot, c) {"),
@@ -244,6 +246,20 @@ MUTATIONS = {
     "client-waits-for-redis": ("latency", EXCHANGE, 'header.Set("Content-Length", strconv.Itoa(len(body)))', ""),
     "limit-of-nobody": ("fail closed", POLICY, "known = s.tenants[l.ID] != nil", "known = true"),
     "no-reasoning-warning": ("ADR-0005", ANTHROPIC, "call.Warning = ReasoningNotPreserved", ""),
+    "any-model-is-a-label": ("INV-10", METRICS, 'return labelAlias.String("none")', "return labelAlias.String(ex.requestID)"),
+    "waiting-is-overhead": ("NFR-01", METRICS, "ex.waited += time.Since(start)", "_ = start"),
+    "pause-is-overhead": ("NFR-01", ATTEMPTS, "defer ex.waitedSince(time.Now())", ""),
+    "stream-wait-is-overhead": ("NFR-01", CHAT, "case item, open = <-items:\n\t\t\tex.waitedSince(waiting)", "case item, open = <-items:"),
+    "overhead-at-the-end": ("NFR-01", METRICS, "\tex.answered = true\n", ""),
+    "active-forever": ("telemetry", CHAT, "defer s.metrics.active.Add(ex.r.Context(), -1, running)", ""),
+    "fallback-is-a-retry": ("telemetry", METRICS, "if before.deployment == at.deployment {", "if before != nil {"),
+    "open-looks-probing": ("telemetry", METRICS, "case time.Until(k.until) > 0:", "case false:"),
+    "charge-not-counted": ("telemetry", RESERVE, "ex.countCharge(at, result)", ""),
+    "estimate-in-the-ratio": ("telemetry", METRICS, "if result.Basis == admission.ProviderReported && at", "if at"),
+    "left-client-blames-redis": ("telemetry", RESERVE, "left := ex.r.Context().Err() != nil", "left := false && ex.r.Context().Err() != nil"),
+    "trace-of-everybody": ("telemetry", EXCHANGE, "if !ex.span.SpanContext().IsSampled() {", "if false {"),
+    "client-decides-sampling": ("telemetry", TELEMETRY, "sdktrace.WithSampler(sdktrace.TraceIDRatioBased(kept))", "sdktrace.WithSampler(sdktrace.ParentBased(sdktrace.TraceIDRatioBased(kept)))"),
+    "endless-telemetry-log": ("telemetry", TELEMETRY, "now.UnixNano() >= until &&", ""),
 }
 
 
@@ -275,7 +291,8 @@ def run(name):
         servers.put(redis)
     output = result.stdout + result.stderr
     if "[build failed]" in output:
-        return name, guards, "INVALID", "does not compile"
+        why = re.findall(r"^(?!#|FAIL|ok|\?).+", output, re.M)
+        return name, guards, "INVALID", "does not compile: " + "; ".join(why[:2])[:300]
     if result.returncode == 0:
         return name, guards, "SURVIVED", ""
     failed = re.findall(r"^--- FAIL: (\w+)", output, re.M)
@@ -284,6 +301,9 @@ def run(name):
 
 def main():
     names = sys.argv[1:] or list(MUTATIONS)
+    if names[0] == "--shard":
+        number, count = map(int, names[1].split("/"))
+        names = list(MUTATIONS)[number - 1 :: count]
     containers = []
     try:
         for _ in range(min(WORKERS, len(names))):

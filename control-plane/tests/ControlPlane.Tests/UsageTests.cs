@@ -23,7 +23,7 @@ public sealed class UsageTests(PostgresServer server, RoutingDatabase database) 
 
     public ValueTask DisposeAsync() => redis.DisposeAsync();
 
-    private sealed class Recorder(string database, string? redis) : RunningWorker<UsageRecorder>(database, redis, (settings, log) => new(settings, log));
+    private sealed class Recorder(string database, string? redis) : RunningWorker<UsageRecorder>(database, redis, (settings, log) => new(settings, log, new()));
 
     private Recorder Start() => new(database.AppConnection, RedisConnection);
 

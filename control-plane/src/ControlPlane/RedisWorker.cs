@@ -24,6 +24,9 @@ public abstract class RedisWorker(IConfiguration configuration) : BackgroundServ
     /// <summary>Handles one batch, and returns its size, or null if another control plane is doing it.</summary>
     protected abstract Task<int?> RunBatchAsync(IDatabase redis, CancellationToken cancel);
 
+    /// <summary>Runs before each round, also while Redis is away, to look at what only needs PostgreSQL.</summary>
+    protected virtual Task ObserveAsync(CancellationToken cancel) => Task.CompletedTask;
+
     protected abstract void ReportOff();
     protected abstract void ReportFailing(string problem);
     protected abstract void ReportWorking();
@@ -46,6 +49,14 @@ public abstract class RedisWorker(IConfiguration configuration) : BackgroundServ
             while (!stoppingToken.IsCancellationRequested)
             {
                 var done = 0;
+                try
+                {
+                    await ObserveAsync(stoppingToken);
+                }
+                catch (Exception) when (!stoppingToken.IsCancellationRequested)
+                {
+                    // Only telemetry. The batch needs the same database, and reports the problem.
+                }
                 try
                 {
                     redis ??= await ConnectionMultiplexer.ConnectAsync(RedisSettings.TryParse(text)

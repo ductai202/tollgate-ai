@@ -41,7 +41,7 @@ flowchart TB
         console["<b>Console</b> (Angular)<br/>Phase 8"]
         redis[("<b>Redis</b><br/>Limits, budget counters,<br/>revocations, usage stream")]
         pg[("<b>PostgreSQL</b><br/>Configuration, ledger, audit")]
-        otel["<b>OpenTelemetry Collector</b>"]
+        otel["<b>Prometheus, Jaeger, Grafana</b><br/>Metrics, traces, dashboards"]
     end
 
     client -->|"HTTPS, SSE"| gw
@@ -53,8 +53,8 @@ flowchart TB
     admin -->|"Admin API"| cp
     cp --> pg
     cp -->|"Consumes usage stream, publishes revocations"| redis
-    gw --> otel
-    cp --> otel
+    gw -->|"OTLP, off the request path"| otel
+    cp -->|"OTLP"| otel
 ```
 
 The control plane runs as one deployable. Its background workers can be split out later if their load ever requires it. There is no message broker in v1: Redis Streams carries usage events because it lets the budget counter and the event change in one atomic step. See [ADR-0003](../adr/0003-admission-and-ledger.md).

@@ -1,0 +1,17 @@
+flowchart LR
+  subgraph L["Laptop, Docker with 8 CPUs"]
+    K["<b>k6</b><br/>own CPUs<br/>fixed arrival rate"]
+    subgraph S["System under test, own CPUs and memory limit"]
+      G["<b>Gateway</b><br/>1, 2, or 3"]
+    end
+    R[("Redis")]
+    P["<b>Fake provider</b><br/>scripted delay and errors"]
+    M["Prometheus"]
+  end
+  K -->|"through the gateway"| G
+  K -.->|"directly, as the baseline"| P
+  G --> P
+  G --> R
+  G -.->|"its own overhead metric"| M
+  K -->|"raw results"| O["<b>Report</b><br/>all runs, machine,<br/>commit, command"]
+  M --> O

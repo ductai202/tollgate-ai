@@ -1,0 +1,16 @@
+# Nothing is scraped: both services push their metrics over OTLP.
+global:
+  evaluation_interval: 5s
+
+rule_files:
+  - alerts.yml
+
+otlp:
+  # Dots become underscores, and counters and units get their usual suffixes.
+  # service.name becomes the label job, and service.instance.id the label instance.
+  translation_strategy: UnderscoreEscapingWithSuffixes
+
+storage:
+  tsdb:
+    # Pushed samples of several services can arrive a little out of order.
+    out_of_order_time_window: 5m

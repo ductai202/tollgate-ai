@@ -17,11 +17,6 @@ import (
 	"syscall"
 	"time"
 
-	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
-	"go.opentelemetry.io/otel/sdk/resource"
-	sdktrace "go.opentelemetry.io/otel/sdk/trace"
-	semconv "go.opentelemetry.io/otel/semconv/v1.37.0"
-
 	"github.com/ductai202/tollgate-ai/gateway/internal/admission"
 	"github.com/ductai202/tollgate-ai/gateway/internal/distribution"
 	"github.com/ductai202/tollgate-ai/gateway/internal/policy"
@@ -60,19 +55,19 @@ func run(ctx context.Context, getenv func(string) string, output io.Writer) erro
 	if err != nil {
 		return err
 	}
-	tracers, err := newTracerProvider(ctx, getenv)
+	sending, err := newTelemetry(ctx, getenv, logger)
 	if err != nil {
 		return err
 	}
 	defer func() {
 		flush, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if err := tracers.Shutdown(flush); err != nil {
-			logger.Warn("traces may be lost", "detail", err.Error())
+		if err := sending.shutdown(flush); err != nil {
+			logger.Warn("telemetry may be lost", "detail", err.Error())
 		}
 	}()
 
-	gateway := server.New(server.DefaultConfig(), store, credentials, gate, logger, tracers)
+	gateway := server.New(server.DefaultConfig(), store, credentials, gate, logger, sending.traces, sending.metrics)
 	var listen net.ListenConfig
 	public, err := listen.Listen(ctx, "tcp", valueOr(getenv("TOLLGATE_LISTEN"), ":8080"))
 	if err != nil {
@@ -232,22 +227,6 @@ func readSecret(path string) (string, error) {
 		return "", fmt.Errorf("%s must be one line of printable characters", path)
 	}
 	return secret, nil
-}
-
-// newTracerProvider always creates traces, so logs have trace IDs. It exports
-// them only when the standard OTLP endpoint variable is set.
-func newTracerProvider(ctx context.Context, getenv func(string) string) (*sdktrace.TracerProvider, error) {
-	options := []sdktrace.TracerProviderOption{
-		sdktrace.WithResource(resource.NewSchemaless(semconv.ServiceName("tollgate-gateway"))),
-	}
-	if getenv("OTEL_EXPORTER_OTLP_ENDPOINT") != "" {
-		exporter, err := otlptracehttp.New(ctx)
-		if err != nil {
-			return nil, err
-		}
-		options = append(options, sdktrace.WithBatcher(exporter))
-	}
-	return sdktrace.NewTracerProvider(options...), nil
 }
 
 func valueOr(value, fallback string) string {

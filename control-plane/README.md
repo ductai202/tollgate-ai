@@ -94,6 +94,38 @@ Every minute it also compares the counters with the ledger. "budget counters did
 
 "usage events wait in Redis" means that the ledger is behind, usually because PostgreSQL is down. At 100,000 events, gateways admit no more requests.
 
+## Telemetry
+
+The control plane sends metrics and traces with OTLP ([ADR-0016](../docs/adr/0016-telemetry.md)). Without an endpoint, nothing is sent. Sending happens in the background, so a collector that is missing or away stops nothing.
+
+| Setting | Meaning |
+| --- | --- |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | Base address for both signals. `/v1/metrics` and `/v1/traces` are added |
+| `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` | Full address for metrics only, used as given |
+| `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | Full address for traces only, used as given |
+| `OTEL_EXPORTER_OTLP_PROTOCOL` | `http/protobuf` if not set. There is no separate setting for each signal |
+| `OTEL_METRIC_EXPORT_INTERVAL` | Milliseconds between two exports, 15000 if not set |
+| `OTEL_TRACES_SAMPLER` | If not set, 10% of the requests are traced, and a request with a `traceparent` header follows its decision |
+
+The service name is `tollgate-control-plane`.
+
+| Metric | Meaning |
+| --- | --- |
+| `tollgate.usage.waiting` | Usage events in Redis |
+| `tollgate.usage.waiting.age` | Age of the oldest one, in seconds |
+| `tollgate.usage.recorded` | Entries added to the ledger |
+| `tollgate.usage.refused` | Events moved to `usage_rejects` |
+| `tollgate.budget.repaired` | Budget counters that did not match the ledger |
+| `tollgate.corrections` | Corrections by hand that changed the ledger |
+| `tollgate.revocations.waiting` | Revocations that are not yet in Redis |
+| `tollgate.revocations.waiting.age` | Age of the oldest one, in seconds |
+
+The built-in metrics of ASP.NET Core, Npgsql, and the .NET runtime are sent too. No label holds an ID of a tenant, project, or key.
+
+The four values about what waits are read by the two workers, twice a second. A control plane reports nothing for a value that it could not read for one minute, for example the usage events while Redis is away. With several control planes, each one reports the same numbers, so use the highest, not the sum. The counters are per instance, so add them up.
+
+Traces hold one span for each incoming request, and one span `ledger.record` for each new entry whose usage event names a sampled trace in `trace_parent`. That span has the request ID, the attempt number, and the kind of the entry. Database calls are not traced, because Npgsql would put the messages of errors into them.
+
 ## Connect a gateway
 
 1. Write a random token of at least 32 characters to a file, for example with `openssl rand -hex 32`. Never commit it.

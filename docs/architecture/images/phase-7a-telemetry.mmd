@@ -1,0 +1,12 @@
+flowchart LR
+  Client --> G["<b>Gateway</b> (Go)<br/>auth, routing, admission,<br/>provider call, settlement"]
+  G --> P[Provider]
+  G -->|"usage event<br/>with trace_parent"| R[(Redis)]
+  R --> C["<b>Control plane</b> (.NET)<br/>writes the ledger"]
+  C --> D[(PostgreSQL)]
+  G -.->|metrics| M["<b>Prometheus</b><br/>alert rules"]
+  C -.->|metrics| M
+  G -.->|traces| J["<b>Jaeger</b>"]
+  C -.->|traces| J
+  M --> F["<b>Grafana</b><br/>dashboard"]
+  J --> F

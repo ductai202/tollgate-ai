@@ -388,7 +388,7 @@ func TestConformanceNothingPrivateLeaks(t *testing.T) {
 				fmt.Fprint(&seen, resp.Header)
 			}
 		}
-		eventually(t, "spans", func() bool { return len(h.spans.GetSpans()) == 8 })
+		eventually(t, "spans", func() bool { return len(h.spans.GetSpans()) == 12 })
 		fmt.Fprintf(&seen, "%s %+v", h.logs, h.spans.GetSpans())
 		if strings.Contains(seen.String(), "canary") {
 			t.Errorf("private text got out: %s", seen.String())

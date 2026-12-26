@@ -17,7 +17,7 @@ public sealed class RevocationTests(PostgresServer server, RoutingDatabase datab
 
     public ValueTask DisposeAsync() => redis.DisposeAsync();
 
-    private sealed class Relay(string database, string? redis) : RunningWorker<RevocationRelay>(database, redis, (settings, log) => new(settings, log));
+    private sealed class Relay(string database, string? redis) : RunningWorker<RevocationRelay>(database, redis, (settings, log) => new(settings, log, new()));
 
     private Task<bool> Marked(string scope, string id) => redis.GetDatabase().KeyExistsAsync($"revoked:{scope}:{id}");
 

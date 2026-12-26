@@ -48,6 +48,8 @@ sequenceDiagram
 | [`server/attempts.go`](../../gateway/internal/server/attempts.go) | Tries again, or moves to the next provider | A Polly pipeline with retry and fallback |
 | [`server/circuit.go`](../../gateway/internal/server/circuit.go) | Keeps requests away from what fails | A Polly circuit breaker |
 | [`server/chat.go`](../../gateway/internal/server/chat.go) | Streaming and cancellation | A streaming endpoint |
+| [`server/metrics.go`](../../gateway/internal/server/metrics.go) | Counts and measures | A class around `Meter`, from `System.Diagnostics.Metrics` |
+| [`cmd/gateway/telemetry.go`](../../gateway/cmd/gateway/telemetry.go) | Decides where metrics and traces are sent | `AddOpenTelemetry()` in `Program.cs` |
 | [`sse/reader.go`](../../gateway/internal/sse/reader.go) | Splits bytes into events | A parser over `PipeReader` |
 
 ## 2. Go basics you need first
@@ -339,6 +341,34 @@ Why the extra function? `defer ex.permit.leave()` would look up `ex.permit` **no
 
 A permit also carries a `generation`, a number that grows when the circuit opens or closes. This is the idea of a `rowversion` column: a result that belongs to an older version is ignored.
 
+### Measuring what happens
+
+`metrics.go` holds all instruments of the gateway. The ideas are the same as in `System.Diagnostics.Metrics`:
+
+| C# | Go with OpenTelemetry |
+| --- | --- |
+| `meter.CreateCounter<long>(...)`, `counter.Add(1, tags)` | `meter.Int64Counter(...)`, `counter.Add(ctx, 1, metric.WithAttributes(...))` |
+| `meter.CreateHistogram<double>(...)` | `meter.Float64Histogram(...)` |
+| `meter.CreateObservableGauge(...)` with a callback | `meter.Int64ObservableGauge(...)` with a callback |
+| `activitySource.StartActivity("routing")` and `using` | `ctx, span := tracer.Start(ctx, "routing")` and `defer span.End()` |
+| `Activity.Current`, found by itself | The span travels in `ctx`. Without the right `ctx`, a span has no parent |
+
+Three techniques in this file:
+
+**`must`** turns "a value or an error" into a value, and panics on an error. It is only for errors that the programmer made, such as a wrong name. `regexp.MustCompile` works the same way. Never use it for something that a user or the network can cause.
+
+**A callback reads the state when it is needed.** Nobody updates the gauge of the circuits. Each time that metrics are sent, `states()` looks at the circuits. So the gauge cannot disagree with them.
+
+**`defer` evaluates its arguments at once**, and this can be useful:
+
+```go
+defer ex.waitedSince(time.Now())
+```
+
+`time.Now()` runs now, and `waitedSince` runs when the function ends. One line measures the whole function. This is the opposite of the trap in `defer ex.permit.leave()` above.
+
+`telemetry.go` in `cmd/gateway` decides where everything goes. The rest of the code gets two interfaces, `trace.TracerProvider` and `metric.MeterProvider`, so the tests can read metrics from memory instead.
+
 ### Background worker
 
 `Poller.Run` is what `ExecuteAsync` of a `BackgroundService` is in C#:
@@ -629,6 +659,8 @@ The struct has no name because it is used once, like an anonymous type that you 
 There is no assertion library. Tests use plain `if`.
 
 `start` in [`harness_test.go`](../../gateway/internal/server/harness_test.go) runs the real gateway against a real fake provider over local TCP, like `WebApplicationFactory` with a real port. Nothing is mocked, because broken connections and slow clients are exactly what has to be tested.
+
+`expect` in [`metrics_test.go`](../../gateway/internal/server/metrics_test.go) asks again and again until a metric has the expected series, and fails after 5 seconds. A request is counted just after its client has the answer, so one look could come too early. It always compares **all** series of the metric. An extra label then fails the test.
 
 `TestFreshnessDuringAnOutage` in [`poller_test.go`](../../gateway/internal/distribution/poller_test.go) checks a limit of 15 minutes in a few milliseconds. `synctest.Test` runs the test in a bubble with its own clock. When every goroutine in it is waiting, the clock jumps to the next timer. .NET has `FakeTimeProvider` for this, but there the code must accept a `TimeProvider` and the test moves the clock. In Go, `time.Now` and `time.Sleep` just work. The price: a real network connection does not count as waiting, so the test gives the client a fake `RoundTripper`, which is Go's `HttpMessageHandler`.
 

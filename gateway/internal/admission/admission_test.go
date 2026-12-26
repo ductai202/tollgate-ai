@@ -588,6 +588,7 @@ func TestEventsFollowTheContract(t *testing.T) {
 	limited := scopes()
 	attempt := priced(limited, 1, 60)
 	attempt.Attempt.Alias, attempt.Attempt.DeploymentID, attempt.Attempt.PriceVersion, attempt.Attempt.PolicyVersion = "chat", "d_1", 1, 1
+	attempt.Attempt.TraceParent = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
 	r.finish(t, attempt, 1, 60)
 	followsTheContract(t, r.events(t, limited[0].ID)[0])
 }

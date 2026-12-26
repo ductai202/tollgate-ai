@@ -38,9 +38,9 @@ public sealed class BudgetCounterTests(PostgresServer server, RoutingDatabase da
     private Task<RedisResult> Lose() => redis.ExecuteAsync("FLUSHDB");
 
     private sealed class Recorder(string database, string redis, TimeSpan pause)
-        : RunningWorker<UsageRecorder>(database, redis, (settings, log) => new(settings, log) { ComparePause = pause });
+        : RunningWorker<UsageRecorder>(database, redis, (settings, log) => new(settings, log, new()) { ComparePause = pause });
 
-    private sealed class Relay(string database, string? redis) : RunningWorker<RevocationRelay>(database, redis, (settings, log) => new(settings, log));
+    private sealed class Relay(string database, string? redis) : RunningWorker<RevocationRelay>(database, redis, (settings, log) => new(settings, log, new()));
 
     private Recorder Start(double seconds = 60) => new(database.AppConnection, RedisConnection, TimeSpan.FromSeconds(seconds));
 

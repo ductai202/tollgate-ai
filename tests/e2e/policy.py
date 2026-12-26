@@ -4,7 +4,7 @@ Usage: python tests/e2e/policy.py [--keep]. Needs only Docker and Python.
 """
 
 import base64, hashlib, hmac, json, os, pathlib, secrets, subprocess, sys, tempfile, time
-import concurrent.futures, urllib.error, urllib.request
+import concurrent.futures, contextlib, urllib.error, urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 ADMIN, GATEWAY, OPS = "http://127.0.0.1:18090/admin/v1", "http://127.0.0.1:18080/v1", "http://127.0.0.1:18081"
@@ -328,8 +328,11 @@ def scenario(compose, private):
     assert not any(value in logs for value in private), "a secret is in a log"
 
 
-def main():
-    with tempfile.TemporaryDirectory() as folder:
+@contextlib.contextmanager
+def system(*more_files):
+    """Starts everything, and gives a function for Docker Compose and the values that must stay secret."""
+    keep = "--keep" in sys.argv  # the running containers still read these files
+    with tempfile.TemporaryDirectory(prefix="tollgate-", delete=not keep) as folder:
         token = pathlib.Path(folder) / "gateway-token"
         token.write_text(secrets.token_hex(32))
         password = pathlib.Path(folder) / "redis-password"
@@ -339,22 +342,24 @@ def main():
         env = dict(os.environ, TOLLGATE_OWNER_PASSWORD=secrets.token_hex(16), TOLLGATE_APP_PASSWORD=secrets.token_hex(16),
                    TOLLGATE_SIGNING_KEY=base64.b64encode(SIGNING_KEY).decode(), TOLLGATE_TOKEN_FILE=str(token),
                    TOLLGATE_REDIS_PASSWORD_FILE=str(password), TOLLGATE_REDIS_PASSWORD=password.read_text())
+        files = [part for name in ("full.yaml", *more_files) for part in ("-f", str(ROOT / "deploy/compose" / name))]
 
         def compose(*arguments, capture=False):
-            command = ["docker", "compose", "-f", str(ROOT / "deploy/compose/full.yaml"), *arguments]
+            command = ["docker", "compose", *files, *arguments]
             return subprocess.run(command, env=env, check=True, text=True, encoding="utf-8", stdout=subprocess.PIPE if capture else None).stdout
 
         try:
             compose("up", "--build", "--detach", "--quiet-pull")
-            scenario(compose, [token.read_text(), password.read_text(), env["TOLLGATE_OWNER_PASSWORD"], env["TOLLGATE_APP_PASSWORD"], env["TOLLGATE_SIGNING_KEY"]])
-            print("policy test passed")
+            yield compose, [token.read_text(), password.read_text(), env["TOLLGATE_OWNER_PASSWORD"], env["TOLLGATE_APP_PASSWORD"], env["TOLLGATE_SIGNING_KEY"]]
         except BaseException:
             compose("logs", "--no-color", "--tail", "40")
             raise
         finally:
-            if "--keep" not in sys.argv:
+            if not keep:
                 compose("down", "--volumes", "--timeout", "5")
 
 
 if __name__ == "__main__":
-    main()
+    with system() as (compose, private):
+        scenario(compose, private)
+        print("policy test passed")

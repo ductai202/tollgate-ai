@@ -42,12 +42,15 @@ jobs:
 
   mutation:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix: { shard: [1, 2, 3, 4] }
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/setup-go@v7.1.0
         with: { go-version-file: gateway/go.mod, cache-dependency-path: gateway/go.sum }
-      - run: python3 ../tests/mutation/run.py
+      - run: python3 ../tests/mutation/run.py --shard ${{ matrix.shard }}/4
 
   image:
     runs-on: ubuntu-latest

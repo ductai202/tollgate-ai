@@ -6,6 +6,11 @@ import (
 	"net/http"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/ductai202/tollgate-ai/gateway/internal/admission"
 	"github.com/ductai202/tollgate-ai/gateway/internal/api"
 )
@@ -23,15 +28,29 @@ func (ex *exchange) admit(at *attempt) *api.Error {
 		Attempt: admission.Attempt{
 			RequestID: ex.requestID, Number: at.number, TenantID: key.TenantID, ProjectID: key.ProjectID, KeyID: key.ID,
 			Alias: ex.decision.Alias.Name, DeploymentID: at.deployment.ID, PriceVersion: price.Version, PolicyVersion: ex.snapshot.Version,
-			InputTokens: input, OutputTokens: output,
+			InputTokens: input, OutputTokens: output, TraceParent: ex.traceParent(),
 		},
 		Scopes: ex.snapshot.LimitsFor(key),
 		Cost:   price.Cost(input, output),
 	}
 	ctx, cancel := context.WithTimeout(ex.r.Context(), ex.server.config.AdmissionTimeout)
 	defer cancel()
+	ctx, span := ex.server.tracer.Start(ctx, "admission", trace.WithAttributes(attribute.Int("tollgate.attempt", at.number)))
+	defer span.End()
+	started := time.Now()
 	decision, err := gate.Admit(ctx, request)
+	left := ex.r.Context().Err() != nil // then an error says nothing about Redis
+	if !left {
+		ex.server.metrics.asked(ctx, "admit", started, err)
+	}
+	refuse := func(reason string) {
+		span.SetAttributes(attribute.String("tollgate.refused", reason))
+		ex.server.metrics.refused.Add(ctx, 1, metric.WithAttributes(attribute.String("reason", reason)))
+	}
 	if err != nil {
+		if !left {
+			refuse("unavailable")
+		}
 		ex.note(err.Error())
 		if !errors.Is(err, admission.ErrNotAsked) {
 			ex.server.settle(ex.server.doubtful, request, nil) // the answer may have been lost after the reservation was made
@@ -39,6 +58,7 @@ func (ex *exchange) admit(at *attempt) *api.Error {
 		return errAdmissionUnavailable()
 	}
 	if decision.Refused != "" {
+		refuse(string(decision.Refused))
 		return errLimit(decision)
 	}
 	at.reserved = &request
@@ -62,9 +82,20 @@ func (ex *exchange) settle() {
 	result := at.result()
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ex.r.Context()), ex.server.config.AdmissionTimeout)
 	defer cancel()
-	if err := ex.server.gate.Close(ctx, *at.reserved, result); err != nil {
+	ctx, span := ex.server.tracer.Start(ctx, "settlement", trace.WithAttributes(attribute.Int("tollgate.attempt", at.number)))
+	defer span.End()
+	ex.countCharge(at, result)
+	if err := ex.server.close(ctx, *at.reserved, result); err != nil {
+		span.SetStatus(codes.Error, "will be tried again")
 		ex.server.settle(ex.server.settling, *at.reserved, result)
 	}
+}
+
+func (s *Server) close(ctx context.Context, request admission.Request, result *admission.Result) error {
+	started := time.Now()
+	err := s.gate.Close(ctx, request, result)
+	s.metrics.asked(ctx, "close", started, err)
+	return err
 }
 
 // result says what to charge, or nil if the provider did nothing. Without the
@@ -110,7 +141,7 @@ func (s *Server) settle(places chan struct{}, request admission.Request, result 
 			case <-time.After(wait):
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), s.config.AdmissionTimeout)
-			err := s.gate.Close(ctx, request, result)
+			err := s.close(ctx, request, result)
 			cancel()
 			if err == nil {
 				return

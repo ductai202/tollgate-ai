@@ -18,7 +18,7 @@ import (
 	"github.com/ductai202/tollgate-ai/gateway/internal/policy"
 )
 
-// Outcomes are a closed set, so they are safe as a metric label later.
+// Outcomes are a closed set, so they are safe as a label of a metric.
 const (
 	outcomeCompleted     = "completed"
 	outcomeRejected      = "rejected"         // refused by the gateway
@@ -40,6 +40,9 @@ type exchange struct {
 	requestID string
 	snapshot  *policy.Snapshot // the same from start to end, nil if none may be used
 	committed bool             // response headers have been sent
+	started   time.Time
+	waited    time.Duration // time that others took, until the first output
+	answered  bool          // the overhead is measured
 
 	outcome, errorCode, detail string
 	status                     int
@@ -59,18 +62,22 @@ func (s *Server) handle(name string, next func(*exchange)) http.HandlerFunc {
 		ctx, span := s.tracer.Start(ctx, name, trace.WithSpanKind(trace.SpanKindServer))
 		ex := &exchange{
 			server: s, w: w, r: r.WithContext(ctx), span: span,
-			requestID: "req_" + strings.ToLower(rand.Text()), snapshot: s.policies.Current(), outcome: "panic",
+			requestID: "req_" + strings.ToLower(rand.Text()), snapshot: s.policies.Current(), outcome: "panic", started: started,
 		}
 		w.Header().Set("X-Request-Id", ex.requestID)
 		if ex.snapshot != nil {
 			w.Header().Set("X-Tollgate-Policy-Version", strconv.FormatInt(ex.snapshot.Version, 10))
 		}
-		defer ex.record(name, started)
+		defer ex.record(name)
 		next(ex)
 	}
 }
 
-func (ex *exchange) record(operation string, started time.Time) {
+func (ex *exchange) record(operation string) {
+	took := time.Since(ex.started)
+	if operation == chatOperation {
+		ex.count(took)
+	}
 	attributes := []slog.Attr{
 		slog.String("request_id", ex.requestID),
 		slog.String("trace_id", ex.span.SpanContext().TraceID().String()),
@@ -116,7 +123,7 @@ func (ex *exchange) record(operation string, started time.Time) {
 	}
 	ex.span.End()
 
-	attributes = append(attributes, slog.Int64("duration_ms", time.Since(started).Milliseconds()))
+	attributes = append(attributes, slog.Int64("duration_ms", took.Milliseconds()))
 	if ex.detail != "" {
 		attributes = append(attributes, slog.String("detail", ex.detail))
 	}
@@ -139,6 +146,16 @@ func spanAttribute(a slog.Attr) attribute.KeyValue {
 	default:
 		return key.String(a.Value.String())
 	}
+}
+
+// traceParent lets the ledger continue the trace. It is empty if the trace is not kept.
+func (ex *exchange) traceParent() string {
+	if !ex.span.SpanContext().IsSampled() {
+		return ""
+	}
+	carrier := propagation.MapCarrier{}
+	propagation.TraceContext{}.Inject(ex.r.Context(), carrier)
+	return carrier["traceparent"]
 }
 
 func (ex *exchange) authenticate() (*policy.Key, *api.Error) {

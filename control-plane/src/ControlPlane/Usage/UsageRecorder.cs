@@ -15,7 +15,8 @@ namespace Tollgate.ControlPlane.Usage;
 /// database allows one charge per attempt, so events may come twice and in any order (ADR-0003).
 /// Then it compares the budget counters in Redis with the ledger. See docs/architecture/limits-and-ledger.md, 5c.
 /// </summary>
-public sealed partial class UsageRecorder(IConfiguration configuration, ILogger<UsageRecorder> log) : RedisWorker(configuration)
+public sealed partial class UsageRecorder(IConfiguration configuration, ILogger<UsageRecorder> log, Telemetry telemetry)
+    : RedisWorker(configuration)
 {
     public const string Stream = "usage-events";
     private const long LockId = 7_655_002; // the relay has the one before
@@ -36,7 +37,10 @@ public sealed partial class UsageRecorder(IConfiguration configuration, ILogger<
     /// <summary>How long a counter can stay wrong.</summary>
     public TimeSpan ComparePause { get; init; } = TimeSpan.FromMinutes(1);
 
-    private sealed record Event(StreamEntry Source, UsageEntry Entry);
+    private sealed record Event(StreamEntry Source, UsageEntry Entry, ActivityContext? Trace);
+
+    /// <summary>What makes an entry of the ledger one of a kind.</summary>
+    private sealed record Added(string RequestId, int AttemptNo, int Sequence);
 
     private sealed record Reject(StreamEntry Source, string Reason);
 
@@ -52,7 +56,9 @@ public sealed partial class UsageRecorder(IConfiguration configuration, ILogger<
     {
         // Before the database, because it may be the reason why events wait. And before the events are read, or a
         // deletion by another recorder could stay unseen.
+        var start = DateTimeOffset.UtcNow;
         var state = await BudgetCounters.LookAsync(redis);
+        telemetry.SawUsage(state.Waiting, state.Oldest);
         if (state.Waiting > ManyWaiting && IsOver(warned, TimeSpan.FromMinutes(1)))
         {
             warned = Stopwatch.GetTimestamp();
@@ -70,9 +76,9 @@ public sealed partial class UsageRecorder(IConfiguration configuration, ILogger<
         var rejects = new List<Reject>();
         foreach (var source in batch)
         {
-            if (UsageEvent.Read(source.Values, Clock.Now, out var reason) is { } entry)
+            if (UsageEvent.Read(source.Values, Clock.Now, out var reason, out var trace) is { } entry)
             {
-                events.Add(new(source, entry));
+                events.Add(new(source, entry, trace));
             }
             else
             {
@@ -80,11 +86,12 @@ public sealed partial class UsageRecorder(IConfiguration configuration, ILogger<
             }
         }
         var added = await AddAsync(db, transaction, events, rejects, cancel);
-        var conflicts = added < events.Count ? await FindConflictsAsync(db, events, cancel) : [];
+        var conflicts = added.Count < events.Count ? await FindConflictsAsync(db, events, cancel) : [];
         // The amount of a second charge must not get lost, even if it does not count.
+        var refused = 0; // rows that are new, so an event that is read again does not count again
         foreach (var (source, reason) in rejects.Concat(conflicts.Select(c => new Reject(c.Source, "Its attempt already has a different charge."))))
         {
-            await db.Database.ExecuteSqlAsync($"""
+            refused += await db.Database.ExecuteSqlAsync($"""
                 INSERT INTO usage_rejects (stream_id, fields, reason, recorded_at)
                 VALUES ({source.Id.ToString()}, {UsageEvent.RawFields(source.Values)}::json, {reason}, {Clock.Now}) ON CONFLICT DO NOTHING
                 """, cancel);
@@ -99,14 +106,18 @@ public sealed partial class UsageRecorder(IConfiguration configuration, ILogger<
             // this batch, and it stays in the stream. And before the deletion, which would look like that of another recorder.
             wrong = await BudgetCounters.ReplaceAsync(redis, state, batch.LastOrDefault().Id, markers, sums);
             compared = wrong is null ? compared : Stopwatch.GetTimestamp();
+            telemetry.Repaired(wrong ?? 0); // Redis is changed already, whatever happens to the commit
         }
         await transaction.CommitAsync(cancel);
+        telemetry.Recorded(added.Count);
+        telemetry.Refused(refused);
+        Trace(events, added, start);
 
         foreach (var (source, _) in rejects.Where(r => logged.Add(r.Source.Id.ToString())))
         {
             LogRejected(log, source.Id.ToString());
         }
-        foreach (var (_, entry) in conflicts.Where(c => logged.Add(c.Source.Id.ToString())))
+        foreach (var (_, entry, _) in conflicts.Where(c => logged.Add(c.Source.Id.ToString())))
         {
             LogConflict(log, entry.RequestId);
         }
@@ -122,28 +133,43 @@ public sealed partial class UsageRecorder(IConfiguration configuration, ILogger<
         return batch.Length;
     }
 
+    /// <summary>One span for each new entry. Of two events for one entry, the first one was stored.</summary>
+    private void Trace(List<Event> events, List<Added> added, DateTimeOffset start)
+    {
+        var first = events.DistinctBy(e => new Added(e.Entry.RequestId, e.Entry.AttemptNo, e.Entry.Sequence))
+            .ToDictionary(e => new Added(e.Entry.RequestId, e.Entry.AttemptNo, e.Entry.Sequence));
+        foreach (var key in added)
+        {
+            if (first.GetValueOrDefault(key) is { Trace: { } trace } e)
+            {
+                telemetry.Entry(trace, start, e.Entry);
+            }
+        }
+    }
+
     private static bool IsOver(long? since, TimeSpan pause) => since is not { } start || Stopwatch.GetElapsedTime(start) >= pause;
 
     /// <summary>
-    /// Adds the entries that are not there yet, and returns their number. If the database refuses the values of one,
+    /// Adds the entries that are not there yet, and returns them. If the database refuses the values of one,
     /// it halves the list until that one is alone, and moves it to the rejects.
     /// </summary>
-    private static async Task<int> AddAsync(ControlPlaneDb db, IDbContextTransaction transaction, List<Event> events, List<Reject> rejects,
+    private static async Task<List<Added>> AddAsync(ControlPlaneDb db, IDbContextTransaction transaction, List<Event> events, List<Reject> rejects,
         CancellationToken cancel)
     {
         if (events.Count == 0)
         {
-            return 0;
+            return [];
         }
         const string savepoint = "entries";
         await transaction.CreateSavepointAsync(savepoint, cancel);
         try
         {
             // No column is named after ON CONFLICT, so a duplicate in either unique index is skipped.
-            return await db.Database.ExecuteSqlRawAsync($$"""
+            return await db.Database.SqlQueryRaw<Added>($$"""
                 INSERT INTO usage_entries ({{Columns}})
                 SELECT {{Columns}} FROM jsonb_populate_recordset(NULL::usage_entries, {0}::jsonb) ON CONFLICT DO NOTHING
-                """, [JsonSerializer.Serialize(events.Select(e => e.Entry), Json)], cancel);
+                RETURNING request_id AS "RequestId", attempt_no AS "AttemptNo", sequence AS "Sequence"
+                """, JsonSerializer.Serialize(events.Select(e => e.Entry), Json)).ToListAsync(cancel);
         }
         catch (PostgresException error) when (IsAboutValues(error))
         {
@@ -151,11 +177,11 @@ public sealed partial class UsageRecorder(IConfiguration configuration, ILogger<
             if (events.Count == 1)
             {
                 rejects.Add(new(events[0].Source, $"PostgreSQL refused it, {error.SqlState}."));
-                return 0;
+                return [];
             }
         }
         var half = events.Count / 2;
-        return await AddAsync(db, transaction, events[..half], rejects, cancel) + await AddAsync(db, transaction, events[half..], rejects, cancel);
+        return [.. await AddAsync(db, transaction, events[..half], rejects, cancel), .. await AddAsync(db, transaction, events[half..], rejects, cancel)];
     }
 
     /// <summary>The classes "data exception" and "integrity constraint violation". Anything else is not the fault of an event.</summary>

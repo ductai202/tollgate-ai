@@ -9,7 +9,7 @@ namespace Tollgate.ControlPlane.Revocation;
 /// Copies the outbox to Redis, where gateways see a revocation with their next request (ADR-0002).
 /// It may fail for as long as it wants: the messages wait, and snapshots remove the key as well.
 /// </summary>
-public sealed partial class RevocationRelay(IConfiguration configuration, ILogger<RevocationRelay> log) : RedisWorker(configuration)
+public sealed partial class RevocationRelay(IConfiguration configuration, ILogger<RevocationRelay> log, Telemetry telemetry) : RedisWorker(configuration)
 {
     public const long LockId = 7_655_001; // any number that nothing else in this database uses. The recorder has the next one
 
@@ -22,6 +22,20 @@ public sealed partial class RevocationRelay(IConfiguration configuration, ILogge
     private DateTimeOffset nextCleanUp;
 
     protected override int BatchSize => 100;
+
+    /// <summary>
+    /// Counts what waits, without the lock. So it also works while Redis is away, and each control plane reports
+    /// what it sees itself, instead of what it saw when it last held the lock.
+    /// </summary>
+    protected override async Task ObserveAsync(CancellationToken cancel)
+    {
+        await using var db = OpenDatabase();
+        await using var transaction = await db.Database.BeginTransactionAsync(cancel);
+        await db.UseRelayAsync(cancel);
+        var waiting = await db.Outbox.Where(r => r.SentAt == null).GroupBy(r => 1)
+            .Select(g => new { Count = g.LongCount(), Oldest = g.Min(r => r.CreatedAt) }).SingleOrDefaultAsync(cancel);
+        telemetry.SawRevocations(waiting?.Count ?? 0, waiting is null ? TimeSpan.Zero : Clock.Now - waiting.Oldest);
+    }
 
     /// <summary>
     /// Sends one batch, and returns its size, or null if another control plane is sending. A crash after Redis was
