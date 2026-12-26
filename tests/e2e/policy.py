@@ -92,6 +92,11 @@ def put_limits(owner, **values):
     admin("PUT", owner + "/limits", dict.fromkeys(("rpm", "burst", "tpm", "concurrency", "monthly_budget_micro_usd")) | values, etag)
 
 
+def uncertain(tenant, outcome):
+    """Attempts that are charged with their estimate, because nobody knows what they really cost."""
+    return [entry for entry in admin("GET", tenant + "/usage/uncertain")[0]["items"] if entry["outcome"] == outcome]
+
+
 def spending(compose, tenant, project, key):
     """One micro-USD is one token here. Every call to the provider must be in the ledger, once."""
     issued, _ = admin("POST", project + "/keys", {"name": "spender", "aliases": ["chat"]})
@@ -156,10 +161,9 @@ def failures(compose, tenant, project, key, poor):
     [name] = redis("ZRANGE", "reservations:expiry", "0", "-1")
     redis("ZADD", "reservations:expiry", "XX", "1", name)  # instead of waiting for 11 minutes
     compose("up", "--detach", "--force-recreate", "--no-deps", "gateway", "fake-provider")
-    uncertain = tenant + "/usage/uncertain"
-    wait("another gateway charges the lost request", lambda: len(admin("GET", uncertain)[0]["items"]) == 1, 60)
-    [entry] = admin("GET", uncertain)[0]["items"]
-    assert entry["outcome"] == "gateway_lost" and entry["cost_micro_usd"] > 100, entry
+    wait("another gateway charges the lost request", lambda: len(uncertain(tenant, "gateway_lost")) == 1, 60)
+    [entry] = uncertain(tenant, "gateway_lost")
+    assert entry["cost_micro_usd"] > 100, entry
     correction = {"request_id": entry["request_id"], "attempt_no": 1, "cost_micro_usd": 1, "reason": "Checked the invoice"}
     admin("POST", tenant + "/usage/corrections", correction, want=(409,))  # the gateway could still come back
     print("ok   a lost request cannot be corrected on the first day")
@@ -205,11 +209,24 @@ def routing(compose, fake, tenant, project, issued, key):
     [listed] = admin("GET", project + "/keys")[0]["items"]
     admin("PATCH", f"{project}/keys/{issued['id']}", {"aliases": ["chat", "routed"]}, listed["etag"])
     wait("an alias with three deployments answers", lambda: chat(key, "routed")[0] == 200)
-    lines = [json.loads(line[line.index("{"):]) for line in compose("logs", "--no-color", "gateway", capture=True).splitlines() if '"alias":"routed"' in line]
-    chosen = [line for line in lines if line["outcome"] == "completed"]
-    assert chosen and all(line["deployment"] == "d_routed_1" for line in chosen), lines
+
+    def completed():
+        lines = [json.loads(line[line.index("{"):]) for line in compose("logs", "--no-color", "gateway", capture=True).splitlines() if '"alias":"routed"' in line]
+        return [line for line in lines if line["outcome"] == "completed"]
+
+    chosen = completed()
+    assert chosen and all(line["deployment"] == "d_routed_1" for line in chosen), chosen
     assert chosen[0]["route"][-1] == {"deployment": "d_routed_2", "refused": "region"}, chosen[0]
     print("ok   the cheapest deployment that the tenant allows was used")
+
+    version = publish(fake, routed=("routed", "cost", [cost(2_000_000), cost(1_000_000) | {"upstream_model": 'fake:{"status":500}'}]))
+    wait("the gateway has the new routing", lambda: policy().get("version", 0) >= version)
+    status, _, body = chat(key, "routed")
+    assert status == 200, body
+    tried = [(a["deployment"], a["provider_status"]) for a in completed()[-1]["attempts"]]
+    assert tried == [("d_routed_1", 500), ("d_routed_0", 200)], tried
+    wait("the failed call is charged too, because a 5xx may have been billed", lambda: [e["cost_micro_usd"] > 0 for e in uncertain(tenant, "provider_error")] == [True])
+    print("ok   when a deployment failed, the next one answered")
 
 
 def limits(project, issued, key):

@@ -11,10 +11,6 @@ import (
 	"strconv"
 	"time"
 
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/codes"
-	"go.opentelemetry.io/otel/trace"
-
 	"github.com/ductai202/tollgate-ai/gateway/internal/admission"
 	"github.com/ductai202/tollgate-ai/gateway/internal/api"
 	"github.com/ductai202/tollgate-ai/gateway/internal/provider"
@@ -38,60 +34,30 @@ func (s *Server) chat(ex *exchange) {
 		return
 	}
 	ex.stream = request.Stream
-	call, apiErr := ex.choose(key, request, admission.EstimateInput(body))
+	first, apiErr := ex.choose(key, request, admission.EstimateInput(body))
 	if apiErr != nil {
 		ex.fail(outcomeRejected, apiErr)
 		return
 	}
-	limit, adapter := ex.decision.Alias.DefaultMaxOutputTokens, provider.For(ex.deployment.Provider)
-	if ex.deployment.NeedsCredential() {
-		var err error
-		if ex.credential, err = s.credentials(ex.deployment.CredentialRef); err != nil { // removed since the decision
-			ex.detail = err.Error()
-			ex.fail(outcomeRejected, errSwitchedOff())
-			return
-		}
-	}
-	if call.Warning != "" {
-		ex.w.Header().Set("X-Tollgate-Warning", call.Warning)
-	}
-	ex.w.Header().Set("X-Tollgate-Max-Output-Tokens", strconv.FormatInt(request.MaxOutput(limit), 10))
-
-	if apiErr := ex.admit(key, admission.EstimateInput(call.Body), request.MaxOutput(limit)); apiErr != nil {
+	first.number = 1
+	if apiErr := ex.admit(first); apiErr != nil {
 		ex.fail(outcomeRejected, apiErr)
 		return
 	}
+	ex.begin(first)
 	defer ex.settle()
+	ex.w.Header().Set("X-Tollgate-Max-Output-Tokens", strconv.FormatInt(ex.maxOutput(), 10))
 
 	ctx, cancel := context.WithCancelCause(ex.r.Context())
 	defer cancel(nil)
 	ctx, release := context.WithTimeoutCause(ctx, s.config.RequestTimeout, errDeadline)
 	defer release()
 	defer context.AfterFunc(s.life, func() { cancel(errShutdown) })()
-
-	ctx, span := s.tracer.Start(ctx, "provider.call", trace.WithSpanKind(trace.SpanKindClient), trace.WithAttributes(
-		attribute.String("tollgate.deployment", ex.deployment.ID),
-		attribute.String("tollgate.region", ex.deployment.Region),
-	))
-	defer func() {
-		span.SetAttributes(attribute.Int("tollgate.provider_status", ex.providerStatus))
-		if ex.outcome != outcomeCompleted {
-			span.SetStatus(codes.Error, ex.outcome)
-		}
-		span.End()
-	}()
-
-	started := time.Now()
-	defer func() {
-		if !ex.measured {
-			ex.learnFailure(time.Since(started))
-		}
-	}()
 	if request.Stream {
-		ex.relayStream(ctx, cancel, adapter, call, request.IncludeUsage())
-	} else {
-		ex.relay(ctx, adapter, call)
+		ex.silence, ex.includeUsage = time.NewTimer(s.config.KeepAliveInterval), request.IncludeUsage()
+		defer ex.silence.Stop()
 	}
+	ex.run(ctx)
 }
 
 func (ex *exchange) readBody() ([]byte, *api.Error) {
@@ -108,36 +74,11 @@ func (ex *exchange) readBody() ([]byte, *api.Error) {
 	return body, nil
 }
 
-// abort ends the exchange after a failed provider call. sent reports whether the
-// provider may have received the request, and output whether the client has
-// already received part of the answer.
-func (ex *exchange) abort(ctx context.Context, err error, sent, output bool) {
-	ex.unexecuted = !sent
-	switch cause := context.Cause(ctx); {
-	case errors.Is(cause, errDeadline):
-		ex.fail(outcomeDeadline, errDeadlineExceeded())
-		return
-	case errors.Is(cause, errShutdown):
-		ex.fail(outcomeShutdown, unfinished(ex.committed))
-		return
-	case ex.r.Context().Err() != nil:
-		ex.outcome = outcomeCancelled // nobody is left to tell
-		return
-	case errors.Is(cause, errProviderIdle):
-		ex.detail = cause.Error()
-	default:
-		if transport, ok := errors.AsType[*net.OpError](err); ok {
-			ex.detail = transport.Error()
-		}
+func transportError(err error) string {
+	if transport, ok := errors.AsType[*net.OpError](err); ok {
+		return transport.Error()
 	}
-	switch {
-	case output:
-		ex.fail(outcomePartial, errInterrupted())
-	case !sent:
-		ex.fail(outcomeProviderError, errProvider("The provider could not be reached.", false))
-	default:
-		ex.fail(outcomeProviderError, errUnknownOutcome())
-	}
+	return ""
 }
 
 func unfinished(committed bool) *api.Error {
@@ -147,70 +88,75 @@ func unfinished(committed bool) *api.Error {
 	return errUnknownOutcome()
 }
 
-// refusal turns a provider's error response into the gateway's own error.
-func refusal(resp *http.Response, adapter provider.Adapter) *api.Error {
+// refusal turns a provider's error response into the gateway's own error, and says
+// what may follow.
+func refusal(resp *http.Response, adapter provider.Adapter) *failure {
 	const (
 		enough  = 64 << 10
 		patient = time.Second
 	)
 	var body []byte
+	var err error
 	if resp.StatusCode == http.StatusTooManyRequests { // the body tells a rate limit from a spending limit
 		impatience := time.AfterFunc(patient, func() { _ = resp.Body.Close() })
-		body, _ = io.ReadAll(io.LimitReader(resp.Body, enough)) // the status alone still gives a safe answer
+		body, err = io.ReadAll(io.LimitReader(resp.Body, enough))
 		impatience.Stop()
 	}
-	return errFromResponse(resp.StatusCode, resp.Header, adapter.OutOfFunds(resp.StatusCode, body))
+	outOfFunds := adapter.OutOfFunds(resp.StatusCode, body)
+	failed := afterStatus(resp.StatusCode, errFromResponse(resp.StatusCode, resp.Header, outOfFunds), outOfFunds)
+	if err != nil { // it can be a spending limit
+		failed.again = elsewhere
+	}
+	return failed
 }
 
-func (ex *exchange) relay(ctx context.Context, adapter provider.Adapter, call *provider.Call) {
+func (ex *exchange) relay(ctx context.Context, at *attempt) *failure {
 	started := time.Now()
-	resp, sent, err := ex.server.send(ctx, ex.deployment, adapter, call, ex.credential)
+	resp, sent, err := ex.server.send(ctx, at)
 	if err != nil {
-		ex.abort(ctx, err, sent, false)
-		return
+		return ex.abort(ctx, at, err, sent, false)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	ex.providerStatus = resp.StatusCode
+	at.providerStatus = resp.StatusCode
 	if resp.StatusCode != http.StatusOK {
-		ex.unexecuted = refusedBeforeWork(resp.StatusCode)
-		ex.fail(outcomeProviderError, refusal(resp, adapter))
-		return
+		at.unexecuted = refusedBeforeWork(resp.StatusCode)
+		return refusal(resp, at.adapter)
 	}
 	limit := ex.server.config.MaxResponseBytes
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
-		ex.abort(ctx, err, true, false)
-		return
+		return ex.abort(ctx, at, err, true, false)
 	}
-	completion, err := adapter.Decode(raw)
+	completion, err := at.adapter.Decode(raw)
 	if int64(len(raw)) > limit || err != nil {
-		ex.fail(outcomeProviderError, errProvider("The provider sent an incomplete or invalid response.", true))
-		return
+		return broken(errProvider("The provider sent an incomplete or invalid response.", true))
 	}
-	ex.measured = true
-	ex.server.speeds.observe(ex.deployment.ID, false, time.Since(started))
+	at.measured = true
+	ex.server.speeds.observe(at.deployment.ID, false, time.Since(started))
 	completion.ID, completion.Model = "chatcmpl-"+ex.requestID, ex.decision.Alias.Name
-	ex.usage = completion.Usage
+	at.usage = completion.Usage
 	body, err := json.Marshal(completion)
 	if err != nil {
-		ex.fail(outcomeProviderError, errProvider("The provider sent an incomplete or invalid response.", true))
-		return
+		return broken(errProvider("The provider sent an incomplete or invalid response.", true))
 	}
-	ex.respond(body)
+	if err := ex.respond(body); err != nil {
+		return &failure{outcome: ex.writeFailure(err)}
+	}
+	return nil
 }
 
 type received struct {
 	event sse.Event
 	err   error
 	// refused is set when the provider answered with an error status.
-	refused *api.Error
+	refused *failure
 	status  int
 }
 
 // receive runs the provider side of a stream. It hands over one event at a time,
 // so a slow client slows down reading from the provider. It sets unexecuted before
 // it hands over anything, because the handover itself can be interrupted.
-func (ex *exchange) receive(ctx context.Context, cancel context.CancelCauseFunc, adapter provider.Adapter, call *provider.Call, unexecuted *bool, out chan<- received) {
+func (ex *exchange) receive(ctx context.Context, cancel context.CancelCauseFunc, at *attempt, unexecuted *bool, out chan<- received) {
 	defer close(out)
 	give := func(item received) bool {
 		select {
@@ -225,7 +171,7 @@ func (ex *exchange) receive(ctx context.Context, cancel context.CancelCauseFunc,
 	defer dog.stop()
 
 	dog.start()
-	resp, sent, err := ex.server.send(ctx, ex.deployment, adapter, call, ex.credential)
+	resp, sent, err := ex.server.send(ctx, at)
 	dog.stop()
 	if err != nil {
 		*unexecuted = !sent
@@ -235,7 +181,7 @@ func (ex *exchange) receive(ctx context.Context, cancel context.CancelCauseFunc,
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		*unexecuted = refusedBeforeWork(resp.StatusCode)
-		give(received{status: resp.StatusCode, refused: refusal(resp, adapter)})
+		give(received{status: resp.StatusCode, refused: refusal(resp, at.adapter)})
 		return
 	}
 	events := sse.NewReader(dog.reader(resp.Body), config.MaxEventBytes)
@@ -247,60 +193,62 @@ func (ex *exchange) receive(ctx context.Context, cancel context.CancelCauseFunc,
 	}
 }
 
-func (ex *exchange) relayStream(ctx context.Context, cancel context.CancelCauseFunc, adapter provider.Adapter, call *provider.Call, includeUsage bool) {
+// mostHeldBack bounds what waits for the first real output of a stream.
+const mostHeldBack = 64 << 10
+
+const keepAlive = ": keep-alive\n\n"
+
+// relayStream passes a stream on. Until the first text, tool call, refusal, or
+// finish reason, it holds everything back, so that another attempt can still
+// replace this one. See ADR-0004.
+func (ex *exchange) relayStream(ctx context.Context, cancel context.CancelCauseFunc, at *attempt) *failure {
 	items, unexecuted := make(chan received), false
-	go ex.receive(ctx, cancel, adapter, call, &unexecuted, items)
+	go ex.receive(ctx, cancel, at, &unexecuted, items)
 	defer func() {
 		cancel(nil)
 		for range items { //nolint:revive // wait for the receiver to exit
 		}
 	}()
 
-	interval := ex.server.config.KeepAliveInterval
-	silence := time.NewTimer(interval)
-	defer silence.Stop()
-	stream, started := adapter.NewStream(), false
-	called := time.Now()
-	var latest *api.Usage // some providers count up during the answer, so it is final only at the end
+	stream, called := at.adapter.NewStream(), time.Now()
+	heldBack, output := "", false // output means that the client has a part of this answer
+	var latest *api.Usage         // some providers count up during the answer, so it is final only at the end
 	finished := false
 	for {
 		var item received
 		var open bool
 		select {
 		case item, open = <-items:
-		case <-silence.C:
-			if err := ex.sendEvent(": keep-alive\n\n"); err != nil {
-				ex.outcome = ex.writeFailure(err)
-				return
+		case <-ex.quiet():
+			if err := ex.sendEvent(keepAlive); err != nil {
+				return &failure{outcome: ex.writeFailure(err)}
 			}
-			silence.Reset(interval)
 			continue
 		}
 		if open && item.status != 0 {
-			ex.providerStatus = item.status
+			at.providerStatus = item.status
 		}
 		switch {
 		case !open:
-			ex.abort(ctx, context.Cause(ctx), !unexecuted, started)
-			return
+			return ex.abort(ctx, at, context.Cause(ctx), !unexecuted, output)
 		case item.refused != nil:
-			ex.unexecuted = unexecuted
-			ex.fail(outcomeProviderError, item.refused)
-			return
+			at.unexecuted = unexecuted
+			return item.refused
 		case item.err != nil:
-			ex.abort(ctx, item.err, !unexecuted, started)
-			return
+			return ex.abort(ctx, at, item.err, !unexecuted, output)
 		}
 
 		chunks, done, err := stream.Translate(item.event)
 		if err != nil {
-			ex.abort(ctx, nil, true, started)
-			return
+			return ex.abort(ctx, at, nil, true, output)
 		}
 		for _, chunk := range chunks {
-			if !ex.measured && chunk.HasOutput() {
-				ex.measured = true
-				ex.server.speeds.observe(ex.deployment.ID, true, time.Since(called))
+			if chunk.HasOutput() {
+				if !at.measured {
+					at.measured = true
+					ex.server.speeds.observe(at.deployment.ID, true, time.Since(called))
+				}
+				output = true
 			}
 			if chunk.Usage != nil {
 				latest = chunk.Usage
@@ -309,9 +257,9 @@ func (ex *exchange) relayStream(ctx context.Context, cancel context.CancelCauseF
 				finished = finished || choice.FinishReason != nil
 			}
 			if finished {
-				ex.usage = latest
+				at.usage = latest
 			}
-			if !includeUsage {
+			if !ex.includeUsage {
 				chunk.Usage = nil
 				if len(chunk.Choices) == 0 {
 					continue
@@ -320,22 +268,24 @@ func (ex *exchange) relayStream(ctx context.Context, cancel context.CancelCauseF
 			chunk.ID, chunk.Model = "chatcmpl-"+ex.requestID, ex.decision.Alias.Name
 			data, err := json.Marshal(chunk)
 			if err != nil {
-				ex.abort(ctx, nil, true, started)
-				return
+				return ex.abort(ctx, at, nil, true, output)
 			}
-			if err := ex.sendEvent("data: " + string(data) + "\n\n"); err != nil {
-				ex.outcome = ex.writeFailure(err)
-				return
+			heldBack += "data: " + string(data) + "\n\n"
+			if output = output || len(heldBack) > mostHeldBack; !output {
+				continue
 			}
-			started = true
-			silence.Reset(interval)
+			ex.plan.request, at.call = nil, nil // they can be large, and nothing is sent again
+			if err := ex.sendEvent(heldBack); err != nil {
+				return &failure{outcome: ex.writeFailure(err)}
+			}
+			heldBack = ""
 		}
 		if done {
-			ex.outcome, ex.usage = outcomeCompleted, latest
-			if err := ex.sendEvent("data: [DONE]\n\n"); err != nil {
-				ex.outcome = ex.writeFailure(err)
+			at.usage, ex.outcome = latest, outcomeCompleted
+			if err := ex.sendEvent(heldBack + "data: [DONE]\n\n"); err != nil {
+				return &failure{outcome: ex.writeFailure(err)}
 			}
-			return
+			return nil
 		}
 	}
 }
@@ -348,7 +298,11 @@ func (ex *exchange) sendEvent(event string) error {
 		header.Set("X-Accel-Buffering", "no") // stops nginx from holding events back
 		ex.committed, ex.status = true, http.StatusOK
 	}
-	return ex.write([]byte(event))
+	err := ex.write([]byte(event))
+	if ex.silence != nil {
+		ex.silence.Reset(ex.server.config.KeepAliveInterval)
+	}
+	return err
 }
 
 // write sends and flushes data, giving the client a bounded time to take it.

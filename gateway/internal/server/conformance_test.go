@@ -165,7 +165,7 @@ func forEachProvider(t *testing.T, check func(*testing.T, *harness, *upstream)) 
 	for name, d := range dialects(t) {
 		t.Run(name, func(t *testing.T) {
 			u := &upstream{dialect: d, cut: -1}
-			check(t, start(t, options{provider: u, speaks: d.name}), u)
+			check(t, start(t, options{provider: u, speaks: d.name, config: oneAttempt}), u)
 		})
 	}
 }

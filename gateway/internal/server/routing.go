@@ -10,58 +10,37 @@ import (
 
 	"github.com/ductai202/tollgate-ai/gateway/internal/api"
 	"github.com/ductai202/tollgate-ai/gateway/internal/policy"
-	"github.com/ductai202/tollgate-ai/gateway/internal/provider"
 )
 
 // notExpressible marks a deployment whose API has no form for this request.
 const notExpressible = "request"
 
-// choose decides which deployment gets the request, and translates the request for it.
-func (ex *exchange) choose(key *policy.Key, request *api.ChatRequest, inputTokens int64) (*provider.Call, *api.Error) {
+// choose decides which deployments may get the request, and prepares the first attempt.
+func (ex *exchange) choose(key *policy.Key, request *api.ChatRequest, inputTokens int64) (*attempt, *api.Error) {
 	params := map[string]string{} // the field behind each capability
 	need := policy.Features{Output: request.MaxOutput(0), InputTokens: inputTokens}
 	for _, requirement := range request.Requirements() {
 		need.Needs = append(need.Needs, requirement.Capability)
 		params[requirement.Capability] = requirement.Param
 	}
-	view := ex.server.view(ex.snapshot, key, request)
-	decision, err := ex.snapshot.Decide(key, request.Model, view, need)
+	ex.plan = &plan{key: key, request: request, view: ex.server.view(ex.snapshot, key, request)}
+	decision, err := ex.snapshot.Decide(key, request.Model, ex.plan.view, need)
 	ex.decision = decision
 	refusal, _ := errors.AsType[*policy.Refusal](err)
 	if refusal != nil && refusal.Rule != policy.RuleGateway {
 		return nil, errNoRoute(refusal, request, params)
 	}
-	defer ex.decision.UsableFirst() // some may be refused below
-
-	// A provider's API can have no form for a request, although no capability says so.
-	var first *api.Error
-	encode := func(candidate *policy.Candidate) *provider.Call {
-		call, apiErr := provider.For(candidate.Deployment.Provider).Encode(request, candidate.Deployment.UpstreamModel, decision.Alias.DefaultMaxOutputTokens)
-		if apiErr != nil {
-			candidate.Refused = notExpressible
-			if first == nil {
-				first = apiErr
-			}
-			return nil
-		}
-		return call
-	}
-	for i := range decision.Candidates {
-		if candidate := &decision.Candidates[i]; candidate.Refused == "" {
-			if call := encode(candidate); call != nil {
-				ex.deployment = candidate.Deployment
-				return call, nil
-			}
-		}
+	if first := ex.plan.next(ex); first != nil {
+		return first, nil
 	}
 	// If one that is switched off could serve the request, then the request is not to blame.
-	for i := range decision.Candidates {
-		if candidate := &decision.Candidates[i]; candidate.Refused == string(policy.RuleGateway) && encode(candidate) != nil {
-			ex.detail = view[candidate.Deployment.ID].Off
+	for i := range ex.decision.Candidates {
+		if candidate := &ex.decision.Candidates[i]; candidate.Refused == string(policy.RuleGateway) && ex.plan.encode(ex, candidate) != nil {
+			ex.note(ex.plan.view[candidate.Deployment.ID].Off)
 			return nil, errSwitchedOff()
 		}
 	}
-	return nil, first
+	return nil, ex.plan.refused
 }
 
 func errNoRoute(refusal *policy.Refusal, request *api.ChatRequest, params map[string]string) *api.Error {
@@ -101,12 +80,28 @@ type step struct {
 }
 
 func steps(decision policy.Decision) []step {
+	decision.UsableFirst() // some were left out after the decision
 	list := make([]step, len(decision.Candidates))
 	for i, c := range decision.Candidates {
 		list[i] = step{Deployment: c.Deployment.ID, Refused: c.Refused}
 		if c.Refused == "" {
 			list[i].Cost, list[i].Band = c.Cost, c.Band
 		}
+	}
+	return list
+}
+
+// tried is one attempt in the log and the trace.
+type tried struct {
+	Deployment string `json:"deployment"`
+	Outcome    string `json:"outcome"`
+	Status     int    `json:"provider_status,omitzero"`
+}
+
+func tries(attempts []*attempt) []tried {
+	list := make([]tried, len(attempts))
+	for i, at := range attempts {
+		list[i] = tried{at.deployment.ID, at.outcome, at.providerStatus}
 	}
 	return list
 }
@@ -201,11 +196,11 @@ func band(d time.Duration) int {
 
 // learnFailure remembers a call that gave no output. A bad request, a client that
 // leaves at once, and a shutdown say nothing about the deployment.
-func (ex *exchange) learnFailure(took time.Duration) {
+func (ex *exchange) learnFailure(at *attempt, took time.Duration) {
 	const hurried = 250 * time.Millisecond
-	switch ex.outcome {
+	switch at.outcome {
 	case outcomeProviderError:
-		switch status := ex.providerStatus; status {
+		switch status := at.providerStatus; status {
 		case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusRequestTimeout, http.StatusTooManyRequests:
 		default:
 			if status >= http.StatusBadRequest && status < http.StatusInternalServerError {
@@ -220,5 +215,5 @@ func (ex *exchange) learnFailure(took time.Duration) {
 	default:
 		return
 	}
-	ex.server.speeds.missed(ex.deployment.ID, ex.stream, took)
+	ex.server.speeds.missed(at.deployment.ID, ex.stream, took)
 }

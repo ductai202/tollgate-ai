@@ -1,6 +1,6 @@
 # Phase 6a Review Guide
 
-A model name can now lead to several deployments. For each request, the gateway removes those that are not allowed, and takes the best of the rest. If the call fails, the client still gets the error: retry and fallback come in Phase 6b. The [design](../architecture/routing-and-resilience.md#6a-choosing-a-deployment) gives the rules.
+A model name can now lead to several deployments. For each request, the gateway removes those that are not allowed, and takes the best of the rest. If the call fails, [Phase 6b](phase-6b-review.md) decides what follows. The [design](../architecture/routing-and-resilience.md#6a-choosing-a-deployment) gives the rules.
 
 ## Workflow
 

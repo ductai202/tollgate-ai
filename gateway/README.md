@@ -1,6 +1,6 @@
 # Gateway (data plane)
 
-Go service on the LLM request path. An alias can lead to several deployments at OpenAI, Anthropic, or the scripted fake provider, and the gateway chooses one for each request.
+Go service on the LLM request path. An alias can lead to several deployments at OpenAI, Anthropic, or the scripted fake provider. The gateway chooses one for each request, and another one if that fails before the first output.
 
 ## Run
 
@@ -33,6 +33,8 @@ A message that starts with `fake:` holds a script for the fake provider. This on
 ```json
 {"role": "user", "content": "fake:{\"text\":\"abc\",\"chunk_runes\":1,\"disconnect_after\":2}"}
 ```
+
+A deployment whose upstream model is such a script always follows it. So one alias can have a deployment that fails, and one that answers.
 
 All options are listed in [`internal/fakeprovider/provider.go`](internal/fakeprovider/provider.go).
 
@@ -70,9 +72,12 @@ The log line of each request has a `route`: the usable deployments in the order 
     { "deployment": "d_a", "estimated_cost_micro_usd": 3000 },
     { "deployment": "d_c", "refused": "region" }
   ],
-  "deployment": "d_b"
+  "deployment": "d_b",
+  "attempts": [{ "deployment": "d_b", "outcome": "completed", "provider_status": 200 }]
 }
 ```
+
+`attempts` lists each call of a provider with its outcome. [When another one follows](../docs/architecture/routing-and-resilience.md#6b-more-than-one-attempt) depends on the failure.
 
 `refused` is `region`, `retention`, `context`, `gateway` (host not allowed, or no credential), `request` (the provider's API cannot express it), or the name of a missing capability. `latency_band` is absent if this gateway has no measurement from the last 5 minutes, and 99 if the deployment was tried but did not answer. The rules are in the [design](../docs/architecture/routing-and-resilience.md#6a-choosing-a-deployment).
 

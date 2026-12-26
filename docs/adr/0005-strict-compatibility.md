@@ -40,14 +40,12 @@ We give up easy drop-in use and some quality in multi-step tool use. In return, 
 
 ## Implementation
 
-Built today (Phases 2 and 3):
+Built in Phases 2, 3, and 6a:
 
-- `ParseRequest` in [request.go](../../gateway/internal/api/request.go) refuses unknown and unsupported fields. `Requirements` lists the capabilities a request needs, and `route` in [chat.go](../../gateway/internal/server/chat.go) checks them.
+- `ParseRequest` in [request.go](../../gateway/internal/api/request.go) refuses unknown and unsupported fields. `Requirements` lists the capabilities a request needs, and `Decide` in [route.go](../../gateway/internal/policy/route.go) leaves out each deployment that lacks one (Phase 6a).
 - `validate` in [policy.go](../../gateway/internal/policy/policy.go) refuses a capability the provider cannot offer. `Encode` in [anthropic.go](../../gateway/internal/provider/anthropic.go) checks again.
 - The warning header is set when an Anthropic request carries earlier tool calls.
 - Tests: `TestEveryOpenAIFieldIsHonoredOrRejected` in [request_test.go](../../gateway/internal/api/request_test.go) and `TestAnthropicHonorsOrRefusesEveryField` in [anthropic_test.go](../../gateway/internal/provider/anthropic_test.go).
-
-Designed, not built. Planned for Phase 6: capabilities filter several deployments of one alias. Today an alias has one.
 
 ## Consequences
 

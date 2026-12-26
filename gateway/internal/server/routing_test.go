@@ -313,7 +313,7 @@ func TestSomeFailuresSayNothingAboutTheDeployment(t *testing.T) {
 	if resp, err := h.client.Do(h.request(ctx, chatBody(false, `fake:{"hang_after":0}`, ""))); err == nil {
 		_ = resp.Body.Close()
 	}
-	eventually(t, "the end of both", func() bool { return strings.Count(h.logs.String(), `"outcome":`) == 2 })
+	eventually(t, "the end of both", func() bool { return strings.Count(h.logs.String(), `"msg":"request"`) == 2 })
 	if got := h.server.speeds.band("d_a", false); got != 0 {
 		t.Errorf("band %d", got)
 	}

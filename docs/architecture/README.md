@@ -166,7 +166,7 @@ Reasoning models can stay silent for a long time before their first visible toke
 | --- | --- | --- |
 | Connection or TLS failure before the request is sent | Not executed | Yes |
 | 429 or explicit overload | Not executed | Yes, honoring `Retry-After`. Prefer another deployment |
-| Provider account out of quota or credential rejected | Not executed | Other deployment only. Opens the circuit and alerts |
+| Provider account out of quota, credential rejected, or 404 for the model | Not executed | Other deployment only. Opens the circuit and alerts |
 | Other 4xx | Rejected | No |
 | 5xx before content commit | Uncertain | Yes, bounded |
 | Timeout or disconnect after sending, before content commit | Uncertain | Only if the alias sets `retry_uncertain` (default off), because both attempts may be billed |
@@ -175,13 +175,13 @@ Reasoning models can stay silent for a long time before their first visible toke
 
 Rules:
 
-- At most 3 attempts per request, all within the client's deadline, with exponential backoff and full jitter.
+- At most 3 attempts per request, all within the client's deadline. The same deployment is called again only after exponential backoff with full jitter. Another one is called at once.
 - A per-deployment retry budget caps retries at 10% of recent requests, so an outage does not multiply load.
 - Every attempt gets its own reservation, because every attempt may be billed.
 - After content commit, a failure ends the stream with an error object and **no** `[DONE]`. The ledger records it as partial.
 - Tool calls are only passed through. The gateway never runs a tool, and never replays an attempt whose tool-call output reached the client.
 
-See [ADR-0004](../adr/0004-failover-commit-points.md).
+See [ADR-0004](../adr/0004-failover-commit-points.md) and the [detailed design](routing-and-resilience.md#6b-more-than-one-attempt).
 
 ### Circuit breaker
 

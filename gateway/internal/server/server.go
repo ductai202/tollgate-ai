@@ -21,6 +21,7 @@ import (
 
 // Config holds the limits that keep one request from harming others.
 type Config struct {
+	MaxAttempts         int           // calls of providers for one request
 	RequestTimeout      time.Duration // whole request, including streaming
 	BodyTimeout         time.Duration // receiving the request body
 	ConnectTimeout      time.Duration // reaching the provider
@@ -39,6 +40,7 @@ type Config struct {
 // DefaultConfig returns the defaults described in docs/architecture.
 func DefaultConfig() Config {
 	return Config{
+		MaxAttempts:         3,
 		RequestTimeout:      10 * time.Minute,
 		BodyTimeout:         30 * time.Second,
 		ConnectTimeout:      3 * time.Second,
@@ -210,7 +212,9 @@ func (s *Server) models(ex *exchange) {
 	if err != nil {
 		panic(err) // plain strings and integers always marshal
 	}
-	ex.respond(body)
+	if err := ex.respond(body); err != nil {
+		ex.outcome = ex.writeFailure(err)
+	}
 }
 
 func (s *Server) notFound(ex *exchange) {

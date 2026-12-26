@@ -61,11 +61,12 @@ A call that ends without output gives no measurement. If the deployment has none
 
 | Failure before any output | Same deployment again | Another deployment | Charged |
 | --- | --- | --- | --- |
-| Request was never sent | Yes | Yes | No |
+| Request was never sent, because the provider cannot be reached | Yes | Yes | No |
 | 429, 503, 529 | Yes, after `retry-after` | Yes | No |
 | Account out of funds, 401, 403, 404 | No | Yes | No |
 | Other 5xx | Yes | Yes | Estimate, in full **(developer)** |
 | Timeout, lost connection, broken answer | Only with `retry_uncertain` | Only with `retry_uncertain` | Estimate, in full |
+| 408 | No | No | Estimate, in full, because the provider may have started |
 | Other 4xx | No | No | No |
 | Client left, deadline, shutdown | No | No | As today |
 
@@ -73,6 +74,7 @@ After the first output, nothing is repeated.
 
 - **At most 3 attempts,** all within the 10-minute deadline of the request.
 - **Order.** The next deployment of the decision comes first, without a wait. If there is none, the same one is tried again.
+- **The provider's word counts.** If it sends `x-should-retry: false`, the same deployment is not called again. The same holds for a 429 whose body does not arrive within a second, because the account may be out of funds.
 - **Wait** before the same deployment: a random time up to 200 ms, then up to 400 ms, but at least `retry-after`. If that is more than 10 seconds, the request fails instead.
 - **Content commit.** The gateway holds back a chunk that has only a role. The first chunk with text, a tool call, a refusal, or a finish reason releases it, and ends the chance to repeat. It holds back at most 64 KiB.
 - **Keep-alive** comments go on during a wait, so a client sees one quiet stream.
@@ -128,6 +130,7 @@ The order is the opposite of Phase 5: **replace all gateways first.** An old gat
 - There is no load balancing. Equal deployments do not share the traffic, the first one gets it all.
 - During an outage with 5xx answers, a tenant's budget holds the estimates of failed attempts until a platform administrator corrects them. One request can hold up to three.
 - A request that makes the provider fail with 5xx counts against the circuit, whoever sent it. One tenant can therefore cause a switch to the next deployment for all.
+- Only a stream notices a silent provider, after 60 seconds. A request without streaming waits until its deadline, and then nothing may follow. So `retry_uncertain` does not help it against silence.
 - Between two attempts, another request can take the freed concurrency lease. The request then ends with the error of the first attempt.
 - After a fallback inside a stream, the headers cannot change any more. `x-tollgate-warning` can then be missing.
 - A deployment that was slow is tried again after 5 minutes, by all requests that arrive before the first result.

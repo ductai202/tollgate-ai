@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// Prefix marks a user message whose remainder is a JSON Script.
+// Prefix marks a user message, or a model name, whose remainder is a JSON Script.
 const Prefix = "fake:"
 
 // Script controls one response. The After fields count complete SSE events, and
@@ -150,6 +150,11 @@ func (p *Provider) complete(w http.ResponseWriter, r *http.Request) {
 
 func scriptFrom(req request) (Script, error) {
 	script := Script{Text: "This is a fake response."}
+	if raw, scripted := strings.CutPrefix(req.Model, Prefix); scripted { // one deployment that always misbehaves
+		err := json.Unmarshal([]byte(raw), &script, json.RejectUnknownMembers(true))
+		script.Repeat = max(script.Repeat, 1)
+		return script, err
+	}
 	for i := len(req.Messages) - 1; i >= 0; i-- {
 		text, ok := req.Messages[i].Content.(string)
 		if req.Messages[i].Role != "user" || !ok {

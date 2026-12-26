@@ -71,6 +71,9 @@ type options struct {
 	gate     Gate
 }
 
+// oneAttempt is for tests of a single call.
+func oneAttempt(c *Config) { c.MaxAttempts = 1 }
+
 func start(t *testing.T, opts options) *harness {
 	t.Helper()
 	h := &harness{
