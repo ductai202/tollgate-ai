@@ -78,6 +78,7 @@ type Attempt struct {
 	PolicyVersion int64  `json:"policy_version"`
 	InputTokens   int64  `json:"estimated_input_tokens"`
 	OutputTokens  int64  `json:"estimated_output_tokens"`
+	TraceParent   string `json:"trace_parent,omitzero"` // of the request, in the form of W3C. Only if its trace is kept
 }
 
 // Name identifies the attempt in Redis.

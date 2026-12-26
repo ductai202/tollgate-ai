@@ -33,7 +33,8 @@
         "price_version": { "type": "integer", "minimum": 1 },
         "policy_version": { "type": "integer", "minimum": 1 },
         "estimated_input_tokens": { "$ref": "#/$defs/count" },
-        "estimated_output_tokens": { "$ref": "#/$defs/count" }
+        "estimated_output_tokens": { "$ref": "#/$defs/count" },
+        "trace_parent": { "type": "string", "pattern": "^00-[0-9a-f]{32}-[0-9a-f]{16}-0[01]$", "description": "The W3C traceparent of the gateway's span for this attempt, so that the entry in the ledger joins its trace. Only for telemetry: it is not stored, and a broken one is ignored." }
       }
     },
     "result": {

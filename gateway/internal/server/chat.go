@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"time"
 
+	"go.opentelemetry.io/otel/metric"
+
 	"github.com/ductai202/tollgate-ai/gateway/internal/admission"
 	"github.com/ductai202/tollgate-ai/gateway/internal/api"
 	"github.com/ductai202/tollgate-ai/gateway/internal/provider"
@@ -23,7 +25,9 @@ func (s *Server) chat(ex *exchange) {
 		ex.fail(outcomeRejected, apiErr)
 		return
 	}
+	arriving := time.Now()
 	body, apiErr := ex.readBody()
+	ex.waitedSince(arriving)
 	if apiErr != nil {
 		ex.fail(outcomeRejected, apiErr)
 		return
@@ -34,6 +38,9 @@ func (s *Server) chat(ex *exchange) {
 		return
 	}
 	ex.stream = request.Stream
+	running := metric.WithAttributes(labelStream.Bool(ex.stream))
+	s.metrics.active.Add(ex.r.Context(), 1, running)
+	defer s.metrics.active.Add(ex.r.Context(), -1, running)
 	defer func() { ex.permit.leave() }() // whatever happens, a probe makes room for the next one
 	first, apiErr := ex.choose(key, request, admission.EstimateInput(body))
 	if apiErr != nil {
@@ -42,6 +49,10 @@ func (s *Server) chat(ex *exchange) {
 	}
 	first.number = 1
 	if apiErr := ex.admit(first); apiErr != nil {
+		if ex.r.Context().Err() != nil {
+			ex.outcome = outcomeCancelled // nobody is left to tell
+			return
+		}
 		ex.fail(outcomeRejected, apiErr)
 		return
 	}
@@ -116,16 +127,20 @@ func (ex *exchange) relay(ctx context.Context, at *attempt) *failure {
 	started := time.Now()
 	resp, sent, err := ex.server.send(ctx, at)
 	if err != nil {
+		ex.waitedSince(started)
 		return ex.abort(ctx, at, err, sent, false)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	at.providerStatus = resp.StatusCode
 	if resp.StatusCode != http.StatusOK {
 		at.unexecuted = refusedBeforeWork(resp.StatusCode)
-		return refusal(resp, at.adapter)
+		failed := refusal(resp, at.adapter)
+		ex.waitedSince(started)
+		return failed
 	}
 	limit := ex.server.config.MaxResponseBytes
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	ex.waitedSince(started)
 	if err != nil {
 		return ex.abort(ctx, at, err, true, false)
 	}
@@ -142,6 +157,7 @@ func (ex *exchange) relay(ctx context.Context, at *attempt) *failure {
 	if err != nil {
 		return broken(errProvider("The provider sent an incomplete or invalid response.", true))
 	}
+	ex.ready()
 	if err := ex.respond(body); err != nil {
 		return &failure{outcome: ex.writeFailure(err)}
 	}
@@ -224,9 +240,12 @@ func (ex *exchange) relayStream(ctx context.Context, cancel context.CancelCauseF
 	for {
 		var item received
 		var open bool
+		waiting := time.Now()
 		select {
 		case item, open = <-items:
+			ex.waitedSince(waiting)
 		case <-ex.quiet():
+			ex.waitedSince(waiting)
 			if err := ex.sendEvent(keepAlive); err != nil {
 				return &failure{outcome: ex.writeFailure(err)}
 			}
@@ -254,7 +273,9 @@ func (ex *exchange) relayStream(ctx context.Context, cancel context.CancelCauseF
 				if !at.measured {
 					at.measured = true
 					ex.permit.good()
-					ex.server.speeds.observe(at.deployment.ID, true, time.Since(called))
+					took := time.Since(called)
+					ex.server.speeds.observe(at.deployment.ID, true, took)
+					ex.server.metrics.firstOutput.Record(ctx, took.Seconds(), metric.WithAttributes(labelDeployment.String(at.deployment.ID)))
 				}
 				output = true
 			}
@@ -283,6 +304,7 @@ func (ex *exchange) relayStream(ctx context.Context, cancel context.CancelCauseF
 				continue
 			}
 			ex.plan.request, at.call = nil, nil // they can be large, and nothing is sent again
+			ex.ready()
 			if err := ex.sendEvent(heldBack); err != nil {
 				return &failure{outcome: ex.writeFailure(err)}
 			}
@@ -290,6 +312,7 @@ func (ex *exchange) relayStream(ctx context.Context, cancel context.CancelCauseF
 		}
 		if done {
 			at.usage, ex.outcome = latest, outcomeCompleted
+			ex.ready()
 			if err := ex.sendEvent(heldBack + "data: [DONE]\n\n"); err != nil {
 				return &failure{outcome: ex.writeFailure(err)}
 			}

@@ -32,6 +32,7 @@ public sealed partial class TenantTransaction(
                 }
                 // Not cancelled when the client leaves: a commit in flight should finish.
                 await transaction.CommitAsync(CancellationToken.None);
+                db.Committed?.Invoke();
             }
             return result;
         }

@@ -23,6 +23,8 @@ Every ADR has Advantages, Trade-offs, and Implementation sections. Accepted ADRs
 | [0013](0013-redis-server.md) | Redis 8, with only the commands that Valkey has too | Accepted |
 | [0014](0014-routing-rules.md) | Route by fixed rules, with hard rules first | Accepted |
 | [0015](0015-circuits-and-retry-budget.md) | One circuit and one retry budget per deployment, in each gateway | Accepted |
+| [0016](0016-telemetry.md) | Send metrics and traces with OTLP, without a collector | Accepted |
+| [0017](0017-load-tests.md) | Measure on one machine, with a steady arrival rate and a small reference in ASP.NET Core | Accepted |
 
 ## Backlog
 
@@ -30,7 +32,5 @@ Each is written at the start of the phase that needs it.
 
 | Topic | Current leaning | Phase |
 | --- | --- | --- |
-| Trace sampling | Keep errors and slow requests, sample the rest | 7 |
-| .NET reference gateway for comparison | Minimal, for benchmarks only | 7 |
 | Secret delivery in Kubernetes | Mounted secrets, external store optional | 9 |
 | Response caching | None in v1 | 10 |

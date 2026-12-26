@@ -513,9 +513,15 @@ func TestWhatCountsAsAFailure(t *testing.T) {
 }
 
 func TestAClientThatLeavesSaysNothingAboutTheProvider(t *testing.T) {
-	h, _ := perform(t, stage{deployments: []string{"a"}, scripts: map[string][]string{"a": times(12, `{"first_delay_ms":5000}`)}, config: func(c *Config) { c.ProviderIdleTimeout = time.Minute }})
-	for range 12 {
-		ctx, leave := context.WithTimeout(t.Context(), 30*time.Millisecond)
+	h, p := perform(t, stage{deployments: []string{"a"}, scripts: map[string][]string{"a": times(12, `{"first_delay_ms":5000}`)}, config: func(c *Config) { c.ProviderIdleTimeout = time.Minute }})
+	for i := range 12 {
+		ctx, leave := context.WithCancel(t.Context())
+		go func() {
+			for len(strings.Fields(p.calls())) <= i && ctx.Err() == nil { // not before the provider has the request
+				time.Sleep(time.Millisecond)
+			}
+			leave()
+		}()
 		if resp, err := h.client.Do(h.request(ctx, chatBody(false, "hi", ""))); err == nil {
 			_ = resp.Body.Close()
 		}

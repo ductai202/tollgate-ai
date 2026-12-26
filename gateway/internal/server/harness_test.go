@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
@@ -41,6 +42,7 @@ type harness struct {
 	provider  *fakeprovider.Provider
 	logs      *syncBuffer
 	spans     *tracetest.InMemoryExporter
+	reader    *sdkmetric.ManualReader
 	client    *http.Client
 }
 
@@ -80,6 +82,7 @@ func start(t *testing.T, opts options) *harness {
 	h := &harness{
 		t: t, provider: &fakeprovider.Provider{}, logs: &syncBuffer{},
 		spans:  tracetest.NewInMemoryExporter(),
+		reader: sdkmetric.NewManualReader(),
 		client: &http.Client{Transport: &http.Transport{}, Timeout: 30 * time.Second},
 	}
 	var handler http.Handler = h.provider
@@ -121,7 +124,7 @@ func start(t *testing.T, opts options) *harness {
 		opts.config(&config)
 	}
 	traces := sdktrace.NewTracerProvider(sdktrace.WithSyncer(h.spans))
-	h.server = New(config, h.policies, credentials, opts.gate, slog.New(slog.NewJSONHandler(h.logs, nil)), traces)
+	h.server = New(config, h.policies, credentials, opts.gate, slog.New(slog.NewJSONHandler(h.logs, nil)), traces, sdkmetric.NewMeterProvider(sdkmetric.WithReader(h.reader)))
 	if opts.speaks != "" {
 		h.server.upstream.Transport.(*http.Transport).TLSClientConfig = upstream.Client().Transport.(*http.Transport).TLSClientConfig
 	}

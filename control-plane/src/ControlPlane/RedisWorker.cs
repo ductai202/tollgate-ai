@@ -15,14 +15,17 @@ public abstract class RedisWorker(IConfiguration configuration) : BackgroundServ
     private static readonly TimeSpan Pause = TimeSpan.FromMilliseconds(500), LogPause = TimeSpan.FromMinutes(1);
 
     // Without the application's logger, because EF Core would log every failed attempt, twice a second.
-    private readonly DbContextOptions<ControlPlaneDb> database = new DbContextOptionsBuilder<ControlPlaneDb>()
-        .UseNpgsql(configuration.GetConnectionString("ControlPlane")).Options;
+    private readonly DbContextOptions<ControlPlaneDb> database = (DbContextOptions<ControlPlaneDb>)new DbContextOptionsBuilder<ControlPlaneDb>()
+        .UseTollgate(configuration.GetConnectionString("ControlPlane")).Options;
 
     /// <summary>After a full batch the next one follows at once.</summary>
     protected abstract int BatchSize { get; }
 
     /// <summary>Handles one batch, and returns its size, or null if another control plane is doing it.</summary>
     protected abstract Task<int?> RunBatchAsync(IDatabase redis, CancellationToken cancel);
+
+    /// <summary>Runs before each round, also while Redis is away, to look at what only needs PostgreSQL.</summary>
+    protected virtual Task ObserveAsync(CancellationToken cancel) => Task.CompletedTask;
 
     protected abstract void ReportOff();
     protected abstract void ReportFailing(string problem);
@@ -46,6 +49,14 @@ public abstract class RedisWorker(IConfiguration configuration) : BackgroundServ
             while (!stoppingToken.IsCancellationRequested)
             {
                 var done = 0;
+                try
+                {
+                    await ObserveAsync(stoppingToken);
+                }
+                catch (Exception) when (!stoppingToken.IsCancellationRequested)
+                {
+                    // Only telemetry. The batch needs the same database, and reports the problem.
+                }
                 try
                 {
                     redis ??= await ConnectionMultiplexer.ConnectAsync(RedisSettings.TryParse(text)

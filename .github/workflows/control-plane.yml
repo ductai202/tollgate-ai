@@ -45,3 +45,14 @@ jobs:
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: "1"
+
+  # The same with Prometheus, Jaeger, and Grafana.
+  telemetry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7.1.0
+        with: { python-version: "3.14" }
+      - run: docker run --rm --volume "$PWD/../deploy/observability:/rules:ro" --entrypoint promtool prom/prometheus:v3.17.0 test rules /rules/alerts_test.yml
+      - run: python ../tests/e2e/telemetry.py

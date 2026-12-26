@@ -21,6 +21,8 @@ const (
 
 // choose decides which deployments may get the request, and prepares the first attempt.
 func (ex *exchange) choose(key *policy.Key, request *api.ChatRequest, inputTokens int64) (*attempt, *api.Error) {
+	_, span := ex.server.tracer.Start(ex.r.Context(), "routing")
+	defer span.End()
 	params := map[string]string{} // the field behind each capability
 	need := policy.Features{Output: request.MaxOutput(0), InputTokens: inputTokens}
 	for _, requirement := range request.Requirements() {

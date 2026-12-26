@@ -48,7 +48,8 @@ public static class CorrectionEndpoints
                 e.InputTokens, e.OutputTokens, e.CostMicroUsd, e.Month, e.OccurredAt), cancel);
     }
 
-    private static async Task<IResult> CorrectAsync(string tenant, NewCorrection body, ControlPlaneDb db, AuditLog audit, CancellationToken cancel)
+    private static async Task<IResult> CorrectAsync(string tenant, NewCorrection body, ControlPlaneDb db, AuditLog audit, Telemetry telemetry,
+        CancellationToken cancel)
     {
         var input = new Input()
             .Check("request_id", Ids.IsValid(body.RequestId), "Use the ID of a request.")
@@ -116,6 +117,7 @@ public static class CorrectionEndpoints
             // Someone else took the same number, so the total above may be old.
             return Answers.Conflict("Someone else corrected this attempt at the same time. Yours changed nothing. Repeat it if it is still right.");
         }
+        db.Committed = telemetry.Corrected;
         return TypedResults.Ok(answer);
     }
 }

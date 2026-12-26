@@ -2,9 +2,9 @@
 
 An enterprise, multi-tenant AI gateway that gives applications and AI agents one secure, observable, cost-governed interface to multiple LLM providers.
 
-> **Status: Phase 6 done.** The Go gateway has adapters for OpenAI and Anthropic, tested with prepared responses. It has not been run against either real API yet. The control plane manages tenants, API keys, and versioned model routing, and running gateways pick up each change within seconds. Request, token, and concurrency limits hold across gateways, and a revoked key stops in about a second. Monthly budgets block before they are exceeded, apart from small estimation errors, and every charged attempt is in a ledger. Limits and the ledger recover from a killed gateway, an emptied Redis, and a stopped PostgreSQL. A model name can lead to several deployments, chosen by priority, cost, or latency, and a failed call is repeated or moves to the next one. A deployment that keeps failing is left alone for a while. Nobody has tested it for security or load, so the project is not ready for real use. The rest of this README describes the intended design.
+> **Status: Phase 6 done, Phase 7 in progress.** The Go gateway has adapters for OpenAI and Anthropic, tested with prepared responses. It has not been run against either real API yet. The control plane manages tenants, API keys, and versioned model routing, and running gateways pick up each change within seconds. Request, token, and concurrency limits hold across gateways, and a revoked key stops in about a second. Monthly budgets block before they are exceeded, apart from small estimation errors, and every charged attempt is in a ledger. Limits and the ledger recover from a killed gateway, an emptied Redis, and a stopped PostgreSQL. A model name can lead to several deployments, chosen by priority, cost, or latency, and a failed call is repeated or moves to the next one. A deployment that keeps failing is left alone for a while. Both services send metrics and traces, with a dashboard and tested alert rules. Nobody has tested it for security or load, so the project is not ready for real use. The rest of this README describes the intended design.
 >
-> What has been tested, and how: [Phase 2](docs/evidence/phase-2.md), [Phase 3](docs/evidence/phase-3.md), and Phase [4a](docs/evidence/phase-4a.md), [4b](docs/evidence/phase-4b.md), [4c](docs/evidence/phase-4c.md), [5a](docs/evidence/phase-5a.md), [5b](docs/evidence/phase-5b.md), [5c](docs/evidence/phase-5c.md), [6a](docs/evidence/phase-6a.md), [6b](docs/evidence/phase-6b.md), and [6c](docs/evidence/phase-6c.md) evidence.
+> What has been tested, and how: [Phase 2](docs/evidence/phase-2.md), [Phase 3](docs/evidence/phase-3.md), and Phase [4a](docs/evidence/phase-4a.md), [4b](docs/evidence/phase-4b.md), [4c](docs/evidence/phase-4c.md), [5a](docs/evidence/phase-5a.md), [5b](docs/evidence/phase-5b.md), [5c](docs/evidence/phase-5c.md), [6a](docs/evidence/phase-6a.md), [6b](docs/evidence/phase-6b.md), [6c](docs/evidence/phase-6c.md), and [7a](docs/evidence/phase-7a.md) evidence.
 
 ## Try it
 
@@ -16,6 +16,8 @@ sh tests/e2e/smoke.sh
 ```
 
 The [gateway README](gateway/README.md) shows how to send requests and trigger failures.
+
+To see everything together with a dashboard, traces, and alerts, follow [Telemetry](deploy/README.md#telemetry).
 
 The [admin console design](docs/design/console/README.md) shows mockups of the planned console.
 
@@ -45,6 +47,7 @@ The data plane never calls the control plane synchronously per LLM request. It s
 - [Phase 4 design](docs/architecture/control-plane.md) with diagrams in the review guides for [4a](docs/guides/phase-4a-review.md), [4b](docs/guides/phase-4b-review.md), and [4c](docs/guides/phase-4c-review.md)
 - [Phase 5 design](docs/architecture/limits-and-ledger.md), with diagrams in the review guides for [5a](docs/guides/phase-5a-review.md), [5b](docs/guides/phase-5b-review.md), and [5c](docs/guides/phase-5c-review.md)
 - [Phase 6 design](docs/architecture/routing-and-resilience.md), with diagrams in the review guides for [6a](docs/guides/phase-6a-review.md), [6b](docs/guides/phase-6b-review.md), and [6c](docs/guides/phase-6c-review.md)
+- [Phase 7 design](docs/architecture/observability-and-load.md), with diagrams in the review guide for [7a](docs/guides/phase-7a-review.md)
 
 ## Repository layout
 
@@ -72,7 +75,7 @@ Unit and integration tests live next to the code they cover.
 | 4 | .NET control plane, tenant and API-key management | Done |
 | 5 | Distributed quotas, budgets, usage ledger | Done: limits (5a), budgets and ledger (5b), failures (5c) |
 | 6 | Routing, retries, failover, circuit breakers | Done |
-| 7 | Observability, fault injection, load testing | Not started |
+| 7 | Observability, fault injection, load testing | In progress: 7a is done |
 | 8 | Admin console, prompt registry, evaluation hooks | Not started |
 | 9 | Kubernetes, Helm, CI/CD, documentation, demo | Not started |
 | 10 | Optional: MCP, semantic cache, advanced governance | Not started |

@@ -35,12 +35,16 @@ public sealed class BudgetCounterTests(PostgresServer server, RoutingDatabase da
 
     public ValueTask DisposeAsync() => connection.DisposeAsync();
 
+    /// <summary>What was logged, without the loss itself: these tests empty Redis on purpose.</summary>
+    private static IEnumerable<string> Problems(Recorder recorder) =>
+        recorder.Logs.Select(l => l.Text).Where(text => !text.StartsWith("Redis had lost", StringComparison.Ordinal));
+
     private Task<RedisResult> Lose() => redis.ExecuteAsync("FLUSHDB");
 
     private sealed class Recorder(string database, string redis, TimeSpan pause)
-        : RunningWorker<UsageRecorder>(database, redis, (settings, log) => new(settings, log) { ComparePause = pause });
+        : RunningWorker<UsageRecorder>(database, redis, (settings, log) => new(settings, log, new()) { ComparePause = pause });
 
-    private sealed class Relay(string database, string? redis) : RunningWorker<RevocationRelay>(database, redis, (settings, log) => new(settings, log));
+    private sealed class Relay(string database, string? redis) : RunningWorker<RevocationRelay>(database, redis, (settings, log) => new(settings, log, new()));
 
     private Recorder Start(double seconds = 60) => new(database.AppConnection, RedisConnection, TimeSpan.FromSeconds(seconds));
 
@@ -173,7 +177,7 @@ public sealed class BudgetCounterTests(PostgresServer server, RoutingDatabase da
         Assert.Null(await Spent("tenant:t1", "202001"));
         Assert.InRange((await redis.KeyTimeToLiveAsync($"budget:tenant:t1:{Month}"))!.Value, TimeSpan.FromDays(99.9), TimeSpan.FromDays(100));
         Assert.Null(await redis.KeyTimeToLiveAsync(Mark));
-        Assert.Empty(recorder.Logs); // nothing was wrong, only empty
+        Assert.Empty(Problems(recorder)); // nothing was wrong, only empty
     }
 
     [Fact]
@@ -190,7 +194,7 @@ public sealed class BudgetCounterTests(PostgresServer server, RoutingDatabase da
         await Drained();
         Assert.Equal("150 150 130", await Three());
         await CountersMatchTheLedger();
-        Assert.Empty(recorder.Logs);
+        Assert.Empty(Problems(recorder));
     }
 
     [Theory]
@@ -227,7 +231,7 @@ public sealed class BudgetCounterTests(PostgresServer server, RoutingDatabase da
         Assert.Equal($"{before + 28} {before + 25} {before + 25}", await Three());
         Assert.Equal($"{before + 28} 3 3", await Three(project: "p2", key: "k2"));
         await CountersMatchTheLedger();
-        Assert.Empty(recorder.Logs); // the script itself saw no difference
+        Assert.Empty(Problems(recorder)); // the script itself saw no difference
     }
 
     [Fact]
@@ -290,7 +294,7 @@ public sealed class BudgetCounterTests(PostgresServer server, RoutingDatabase da
         await using (var first = Start())
         {
             await Rebuilt();
-            Assert.Empty(first.Logs);
+            Assert.Empty(Problems(first));
         }
         await redis.HashSetAsync($"budget:tenant:t1:{Month}", "spent", 60); // Redis lost its last writes
         await redis.HashSetAsync($"budget:project:p1:{Month}", "spent", 101);
@@ -355,7 +359,7 @@ public sealed class BudgetCounterTests(PostgresServer server, RoutingDatabase da
         }));
         await Drained();
         await CountersMatchTheLedger();
-        Assert.Empty(one.Logs.Concat(two.Logs)); // also no comparison in between found a difference
+        Assert.Empty(Problems(one).Concat(Problems(two))); // also no comparison in between found a difference
         Assert.True(int.Parse((await Sql.ReadAsync(database.AdminConnection, "SELECT count(*) FROM usage_entries"))[0], null) > 500);
     }
 
@@ -422,7 +426,7 @@ public sealed class BudgetCounterTests(PostgresServer server, RoutingDatabase da
         await Allow("+xdel");
         await Drained();
         await CountersMatchTheLedger();
-        Assert.DoesNotContain(recorder.Logs, l => l.Text.Contains("budget", StringComparison.Ordinal));
+        Assert.DoesNotContain(recorder.Logs, l => l.Text.Contains("did not match", StringComparison.Ordinal));
     }
 
     [Fact]

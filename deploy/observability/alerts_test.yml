@@ -1,0 +1,651 @@
+# Run with:
+#   promtool test rules alerts_test.yml
+# Every alert has a case that fires and a case that stays quiet close to the limit.
+rule_files:
+  - alerts.yml
+
+evaluation_interval: 15s
+
+# The groups depend on each other in this order.
+group_eval_order: [tollgate-recording, tollgate]
+
+tests:
+  - name: "3 percent fail through our fault: fires after 5 minutes"
+    interval: 15s
+    input_series:
+      - series: 'tollgate_requests_total{alias="chat",stream="false",outcome="completed",job="tollgate-gateway"}'
+        values: '0+970x80'
+      - series: 'tollgate_requests_total{alias="chat",stream="false",outcome="panic",job="tollgate-gateway"}'
+        values: '0+15x80'
+      - series: 'tollgate_requests_total{alias="chat",stream="false",outcome="rejected",error_code="policy_expired",job="tollgate-gateway"}'
+        values: '0+15x80'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: GatewayErrors
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: GatewayErrors
+        exp_alerts:
+          - exp_labels: {severity: "page"}
+            exp_annotations: {summary: "More than 2 percent of requests fail because of the gateway.", runbook: docs/runbooks/gateway-errors.md}
+
+  - name: "admission unavailable alone is our fault"
+    interval: 15s
+    input_series:
+      - series: 'tollgate_requests_total{alias="chat",stream="false",outcome="completed",job="tollgate-gateway"}'
+        values: '0+970x80'
+      - series: 'tollgate_requests_total{alias="chat",stream="false",outcome="rejected",error_code="admission_unavailable",job="tollgate-gateway"}'
+        values: '0+30x80'
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: GatewayErrors
+        exp_alerts:
+          - exp_labels: {severity: "page"}
+            exp_annotations: {summary: "More than 2 percent of requests fail because of the gateway.", runbook: docs/runbooks/gateway-errors.md}
+
+  - name: "1.9 percent stays quiet"
+    interval: 15s
+    input_series:
+      - series: 'tollgate_requests_total{alias="chat",stream="false",outcome="completed",job="tollgate-gateway"}'
+        values: '0+981x80'
+      - series: 'tollgate_requests_total{alias="chat",stream="false",outcome="panic",job="tollgate-gateway"}'
+        values: '0+19x80'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: GatewayErrors
+        exp_alerts: []
+
+  - name: "client mistakes, limits, and provider errors are not our fault"
+    interval: 15s
+    input_series:
+      - series: 'tollgate_requests_total{alias="chat",stream="false",outcome="completed",job="tollgate-gateway"}'
+        values: '0+100x80'
+      - series: 'tollgate_requests_total{alias="chat",stream="false",outcome="rejected",error_code="rate_limited",job="tollgate-gateway"}'
+        values: '0+500x80'
+      - series: 'tollgate_requests_total{alias="chat",stream="false",outcome="provider_error",error_code="provider_error",job="tollgate-gateway"}'
+        values: '0+500x80'
+      - series: 'tollgate_requests_total{alias="chat",stream="false",outcome="rejected",error_code="invalid_api_key",job="tollgate-gateway"}'
+        values: '0+500x80'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: GatewayErrors
+        exp_alerts: []
+
+  - name: "no traffic stays quiet"
+    interval: 15s
+    input_series:
+      - series: 'tollgate_requests_total{alias="chat",stream="false",outcome="panic",job="tollgate-gateway"}'
+        values: '5x80'
+      - series: 'tollgate_requests_total{alias="chat",stream="false",outcome="completed",job="tollgate-gateway"}'
+        values: '5x80'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: GatewayErrors
+        exp_alerts: []
+
+  - name: "p99 of 75 ms: fires after 10 minutes"
+    interval: 15s
+    input_series:
+      - series: 'tollgate_overhead_seconds_bucket{stream="false",le="0.01",job="tollgate-gateway"}'
+        values: '0+500x80'
+      - series: 'tollgate_overhead_seconds_bucket{stream="false",le="0.05",job="tollgate-gateway"}'
+        values: '0+980x80'
+      - series: 'tollgate_overhead_seconds_bucket{stream="false",le="0.1",job="tollgate-gateway"}'
+        values: '0+1000x80'
+      - series: 'tollgate_overhead_seconds_bucket{stream="false",le="+Inf",job="tollgate-gateway"}'
+        values: '0+1000x80'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: GatewayOverhead
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: GatewayOverhead
+        exp_alerts:
+          - exp_labels: {severity: "ticket"}
+            exp_annotations: {summary: "The gateway adds more than 50 ms to the slowest 1 percent of requests.", runbook: docs/runbooks/gateway-overhead.md}
+
+  - name: "p99 just under 50 ms stays quiet"
+    interval: 15s
+    input_series:
+      - series: 'tollgate_overhead_seconds_bucket{stream="false",le="0.01",job="tollgate-gateway"}'
+        values: '0+500x80'
+      - series: 'tollgate_overhead_seconds_bucket{stream="false",le="0.05",job="tollgate-gateway"}'
+        values: '0+991x80'
+      - series: 'tollgate_overhead_seconds_bucket{stream="false",le="0.1",job="tollgate-gateway"}'
+        values: '0+1000x80'
+      - series: 'tollgate_overhead_seconds_bucket{stream="false",le="+Inf",job="tollgate-gateway"}'
+        values: '0+1000x80'
+    alert_rule_test:
+      - eval_time: 18m
+        alertname: GatewayOverhead
+        exp_alerts: []
+
+  - name: "no traffic has no p99"
+    interval: 15s
+    input_series:
+      - series: 'tollgate_overhead_seconds_bucket{stream="false",le="0.01",job="tollgate-gateway"}'
+        values: '0+0x80'
+      - series: 'tollgate_overhead_seconds_bucket{stream="false",le="0.05",job="tollgate-gateway"}'
+        values: '0+0x80'
+      - series: 'tollgate_overhead_seconds_bucket{stream="false",le="0.1",job="tollgate-gateway"}'
+        values: '0+0x80'
+      - series: 'tollgate_overhead_seconds_bucket{stream="false",le="+Inf",job="tollgate-gateway"}'
+        values: '0+0x80'
+    alert_rule_test:
+      - eval_time: 18m
+        alertname: GatewayOverhead
+        exp_alerts: []
+
+  - name: "open and probing for more than 5 minutes: fires"
+    interval: 15s
+    input_series:
+      - series: 'tollgate_circuit_state{deployment="openai-main",instance="g1",job="tollgate-gateway"}'
+        values: '2x10 1x2 2x20'
+      - series: 'tollgate_provider_calls_total{deployment="openai-main",kind="first",outcome="provider_error",instance="g1",job="tollgate-gateway"}'
+        values: '0 10x8 11x9 12x30'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: CircuitOpen
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: CircuitOpen
+        exp_alerts:
+          - exp_labels: {severity: "ticket", deployment: "openai-main"}
+            exp_annotations: {summary: "The deployment openai-main has been switched off for 5 minutes because it keeps failing.", runbook: docs/runbooks/circuit-open.md}
+
+  - name: "closed again just before 5 minutes stays quiet"
+    interval: 15s
+    input_series:
+      - series: 'tollgate_circuit_state{deployment="openai-main",instance="g1",job="tollgate-gateway"}'
+        values: '2x19 0x30'
+      - series: 'tollgate_provider_calls_total{deployment="openai-main",kind="first",outcome="provider_error",instance="g1",job="tollgate-gateway"}'
+        values: '10x9 11x9 12x30'
+    alert_rule_test:
+      - eval_time: 4m45s
+        alertname: CircuitOpen
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: CircuitOpen
+        exp_alerts: []
+
+  - name: "a probe only every 2.5 minutes is still an outage: fires"
+    interval: 15s
+    input_series:
+      - series: 'tollgate_circuit_state{deployment="openai-main",instance="g1",job="tollgate-gateway"}'
+        values: '2x80'
+      - series: 'tollgate_provider_calls_total{deployment="openai-main",kind="first",outcome="provider_error",instance="g1",job="tollgate-gateway"}'
+        values: '10x9 11x9 12x9 13x9 14x9 15x9 16x20'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: CircuitOpen
+        exp_alerts:
+          - exp_labels: {severity: "ticket", deployment: "openai-main"}
+            exp_annotations: {summary: "The deployment openai-main has been switched off for 5 minutes because it keeps failing.", runbook: docs/runbooks/circuit-open.md}
+
+  - name: "one short burst of failures, and then nobody needs the deployment: quiet"
+    interval: 15s
+    input_series:
+      - series: 'tollgate_circuit_state{deployment="openai-main",instance="g1",job="tollgate-gateway"}'
+        values: '0x20 2 1x20 0x40'
+      - series: 'tollgate_provider_calls_total{deployment="openai-main",kind="first",outcome="provider_error",instance="g1",job="tollgate-gateway"}'
+        values: '0x20 10x60'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: CircuitOpen
+        exp_alerts: []
+      - eval_time: 10m30s
+        alertname: CircuitOpen
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: CircuitOpen
+        exp_alerts: []
+
+  - name: "a gateway is replaced while a circuit is open: quiet"
+    interval: 15s
+    input_series:
+      - series: 'tollgate_circuit_state{deployment="openai-main",instance="g1",job="tollgate-gateway"}'
+        values: '2x4 _x60'
+      - series: 'tollgate_circuit_state{deployment="openai-main",instance="g2",job="tollgate-gateway"}'
+        values: '_x5 0x60'
+      - series: 'tollgate_provider_calls_total{deployment="openai-main",kind="first",outcome="provider_error",instance="g1",job="tollgate-gateway"}'
+        values: '0 10 11 12 13 _x60'
+    alert_rule_test:
+      - eval_time: 5m15s
+        alertname: CircuitOpen
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: CircuitOpen
+        exp_alerts: []
+
+  - name: "every admission fails: fires after 1 minute"
+    interval: 15s
+    input_series:
+      - series: 'tollgate_admissions_refused_total{reason="unavailable",job="tollgate-gateway"}'
+        values: '0+10x80'
+      - series: 'tollgate_redis_duration_seconds_count{operation="admit",result="error",job="tollgate-gateway"}'
+        values: '0+10x80'
+    alert_rule_test:
+      - eval_time: 45s
+        alertname: AdmissionUnavailable
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: AdmissionUnavailable
+        exp_alerts:
+          - exp_labels: {severity: "page"}
+            exp_annotations: {summary: "The gateway cannot check limits in Redis, so requests are refused.", runbook: docs/runbooks/admission-unavailable.md}
+
+  - name: "fires when Redis is not even asked"
+    interval: 15s
+    input_series:
+      - series: 'tollgate_admissions_refused_total{reason="unavailable",job="tollgate-gateway"}'
+        values: '0+10x80'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: AdmissionUnavailable
+        exp_alerts:
+          - exp_labels: {severity: "page"}
+            exp_annotations: {summary: "The gateway cannot check limits in Redis, so requests are refused.", runbook: docs/runbooks/admission-unavailable.md}
+
+  - name: "counters not rebuilt: Redis answers, nobody is admitted"
+    interval: 15s
+    input_series:
+      - series: 'tollgate_admissions_refused_total{reason="not_rebuilt",job="tollgate-gateway"}'
+        values: '0+10x80'
+      - series: 'tollgate_redis_duration_seconds_count{operation="admit",result="ok",job="tollgate-gateway"}'
+        values: '0+10x80'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: AdmissionUnavailable
+        exp_alerts:
+          - exp_labels: {severity: "page"}
+            exp_annotations: {summary: "The gateway cannot check limits in Redis, so requests are refused.", runbook: docs/runbooks/admission-unavailable.md}
+
+  - name: "4 of 10 admissions fail: stays quiet"
+    interval: 15s
+    input_series:
+      - series: 'tollgate_admissions_refused_total{reason="unavailable",job="tollgate-gateway"}'
+        values: '0+4x80'
+      - series: 'tollgate_redis_duration_seconds_count{operation="admit",result="error",job="tollgate-gateway"}'
+        values: '0+4x80'
+      - series: 'tollgate_redis_duration_seconds_count{operation="admit",result="ok",job="tollgate-gateway"}'
+        values: '0+6x80'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: AdmissionUnavailable
+        exp_alerts: []
+
+  - name: "a limit of a client is not an outage"
+    interval: 15s
+    input_series:
+      - series: 'tollgate_admissions_refused_total{reason="budget",job="tollgate-gateway"}'
+        values: '0+10x80'
+      - series: 'tollgate_redis_duration_seconds_count{operation="admit",result="ok",job="tollgate-gateway"}'
+        values: '0+10x80'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: AdmissionUnavailable
+        exp_alerts: []
+
+  - name: "one of two gateways has an old policy: fires"
+    interval: 15s
+    input_series:
+      - series: 'tollgate_policy_age_seconds{instance="g1",job="tollgate-gateway"}'
+        values: '5x40'
+      - series: 'tollgate_policy_age_seconds{instance="g2",job="tollgate-gateway"}'
+        values: '301x40'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: PolicyOld
+        exp_alerts:
+          - exp_labels: {severity: "page"}
+            exp_annotations: {summary: "A gateway has a policy older than 5 minutes. At 15 minutes it refuses everything.", runbook: docs/runbooks/policy-old.md}
+
+  - name: "a policy of exactly 5 minutes stays quiet"
+    interval: 15s
+    input_series:
+      - series: 'tollgate_policy_age_seconds{instance="g1",job="tollgate-gateway"}'
+        values: '5x40'
+      - series: 'tollgate_policy_age_seconds{instance="g2",job="tollgate-gateway"}'
+        values: '300x40'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: PolicyOld
+        exp_alerts: []
+
+  - name: "more than 10,000 events: fires"
+    interval: 15s
+    input_series:
+      - series: 'tollgate_usage_waiting{job="tollgate-control-plane"}'
+        values: '10001x20'
+      - series: 'tollgate_usage_waiting_age_seconds{job="tollgate-control-plane"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: UsageWaiting
+        exp_alerts:
+          - exp_labels: {severity: "page"}
+            exp_annotations: {summary: "Usage is not reaching the ledger. At 100,000 waiting events admission stops.", runbook: docs/runbooks/usage-waiting.md}
+
+  - name: "oldest event more than 5 minutes: fires"
+    interval: 15s
+    input_series:
+      - series: 'tollgate_usage_waiting{job="tollgate-control-plane"}'
+        values: '1x20'
+      - series: 'tollgate_usage_waiting_age_seconds{job="tollgate-control-plane"}'
+        values: '301x20'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: UsageWaiting
+        exp_alerts:
+          - exp_labels: {severity: "page"}
+            exp_annotations: {summary: "Usage is not reaching the ledger. At 100,000 waiting events admission stops.", runbook: docs/runbooks/usage-waiting.md}
+
+  - name: "exactly at both limits stays quiet"
+    interval: 15s
+    input_series:
+      - series: 'tollgate_usage_waiting{job="tollgate-control-plane"}'
+        values: '10000x20'
+      - series: 'tollgate_usage_waiting_age_seconds{job="tollgate-control-plane"}'
+        values: '300x20'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: UsageWaiting
+        exp_alerts: []
+
+  - name: "31 seconds: fires"
+    interval: 15s
+    input_series:
+      - series: 'tollgate_revocations_waiting_age_seconds{job="tollgate-control-plane"}'
+        values: '31x20'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: RevocationWaiting
+        exp_alerts:
+          - exp_labels: {severity: "page"}
+            exp_annotations: {summary: "A revocation is older than 30 seconds, so a revoked key may still work.", runbook: docs/runbooks/revocation-waiting.md}
+
+  - name: "30 seconds stays quiet"
+    interval: 15s
+    input_series:
+      - series: 'tollgate_revocations_waiting_age_seconds{job="tollgate-control-plane"}'
+        values: '30x20'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: RevocationWaiting
+        exp_alerts: []
+
+  - name: "a process that was replaced no longer raises an alert after 1 minute"
+    interval: 15s
+    input_series:
+      - series: 'tollgate_revocations_waiting_age_seconds{instance="c1",job="tollgate-control-plane"}'
+        values: '40x4 _x40'
+      - series: 'tollgate_revocations_waiting_age_seconds{instance="c2",job="tollgate-control-plane"}'
+        values: '_x5 0x40'
+      - series: 'tollgate_usage_waiting{instance="c1",job="tollgate-control-plane"}'
+        values: '20000x4 _x40'
+      - series: 'tollgate_usage_waiting_age_seconds{instance="c1",job="tollgate-control-plane"}'
+        values: '900x4 _x40'
+      - series: 'tollgate_policy_age_seconds{instance="g1",job="tollgate-gateway"}'
+        values: '600x4 _x40'
+    alert_rule_test:
+      - eval_time: 45s
+        alertname: RevocationWaiting
+        exp_alerts:
+          - exp_labels: {severity: "page"}
+            exp_annotations: {summary: "A revocation is older than 30 seconds, so a revoked key may still work.", runbook: docs/runbooks/revocation-waiting.md}
+      - eval_time: 2m15s
+        alertname: RevocationWaiting
+        exp_alerts: []
+      - eval_time: 2m15s
+        alertname: UsageWaiting
+        exp_alerts: []
+      - eval_time: 2m15s
+        alertname: PolicyOld
+        exp_alerts: []
+
+  - name: "a repair on a counter that was 0: fires"
+    interval: 15s
+    input_series:
+      - series: 'tollgate_budget_repaired_total{instance="c1",job="tollgate-control-plane"}'
+        values: '0x59 1x100'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: BudgetCountersRepaired
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: BudgetCountersRepaired
+        exp_alerts:
+          - exp_labels: {severity: "ticket"}
+            exp_annotations: {summary: "A budget counter was repaired without a correction by hand. Redis probably lost data.", runbook: docs/runbooks/budget-counters-repaired.md}
+      - eval_time: 24m
+        alertname: BudgetCountersRepaired
+        exp_alerts:
+          - exp_labels: {severity: "ticket"}
+            exp_annotations: {summary: "A budget counter was repaired without a correction by hand. Redis probably lost data.", runbook: docs/runbooks/budget-counters-repaired.md}
+      - eval_time: 29m
+        alertname: BudgetCountersRepaired
+        exp_alerts: []
+
+  - name: "the counter first appears above 0: fires"
+    interval: 15s
+    input_series:
+      - series: 'tollgate_budget_repaired_total{instance="c1",job="tollgate-control-plane"}'
+        values: '_x60 3x100'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: BudgetCountersRepaired
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: BudgetCountersRepaired
+        exp_alerts:
+          - exp_labels: {severity: "ticket"}
+            exp_annotations: {summary: "A budget counter was repaired without a correction by hand. Redis probably lost data.", runbook: docs/runbooks/budget-counters-repaired.md}
+
+  - name: "a correction 9 minutes before keeps it quiet"
+    interval: 15s
+    input_series:
+      - series: 'tollgate_corrections_total{instance="c1",job="tollgate-control-plane"}'
+        values: '0x59 1x200'
+      - series: 'tollgate_budget_repaired_total{instance="c1",job="tollgate-control-plane"}'
+        values: '0x95 1x200'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: BudgetCountersRepaired
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: BudgetCountersRepaired
+        exp_alerts: []
+      - eval_time: 36m
+        alertname: BudgetCountersRepaired
+        exp_alerts: []
+
+  - name: "a first correction, seen as a new series, keeps it quiet"
+    interval: 15s
+    input_series:
+      - series: 'tollgate_corrections_total{instance="c1",job="tollgate-control-plane"}'
+        values: '_x60 1x200'
+      - series: 'tollgate_budget_repaired_total{instance="c1",job="tollgate-control-plane"}'
+        values: '_x80 2x200'
+    alert_rule_test:
+      - eval_time: 21m
+        alertname: BudgetCountersRepaired
+        exp_alerts: []
+      - eval_time: 28m
+        alertname: BudgetCountersRepaired
+        exp_alerts: []
+
+  - name: "a correction 11 minutes before does not explain the repair"
+    interval: 15s
+    input_series:
+      - series: 'tollgate_corrections_total{instance="c1",job="tollgate-control-plane"}'
+        values: '0x59 1x200'
+      - series: 'tollgate_budget_repaired_total{instance="c1",job="tollgate-control-plane"}'
+        values: '0x103 1x200'
+    alert_rule_test:
+      - eval_time: 28m
+        alertname: BudgetCountersRepaired
+        exp_alerts:
+          - exp_labels: {severity: "ticket"}
+            exp_annotations: {summary: "A budget counter was repaired without a correction by hand. Redis probably lost data.", runbook: docs/runbooks/budget-counters-repaired.md}
+
+  - name: "an old value that does not change stays quiet"
+    interval: 15s
+    input_series:
+      - series: 'tollgate_budget_repaired_total{instance="c1",job="tollgate-control-plane"}'
+        values: '7x200'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: BudgetCountersRepaired
+        exp_alerts: []
+
+  - name: "an old value comes back after a gap: quiet"
+    interval: 15s
+    input_series:
+      - series: 'tollgate_budget_repaired_total{instance="c1",job="tollgate-control-plane"}'
+        values: '0x3 7x80 _x40 7x100'
+    alert_rule_test:
+      - eval_time: 32m
+        alertname: BudgetCountersRepaired
+        exp_alerts: []
+
+  - name: "a repair during a gap is seen after it: fires"
+    interval: 15s
+    input_series:
+      - series: 'tollgate_budget_repaired_total{instance="c1",job="tollgate-control-plane"}'
+        values: '0x80 _x40 7x100'
+    alert_rule_test:
+      - eval_time: 33m
+        alertname: BudgetCountersRepaired
+        exp_alerts:
+          - exp_labels: {severity: "ticket"}
+            exp_annotations: {summary: "A budget counter was repaired without a correction by hand. Redis probably lost data.", runbook: docs/runbooks/budget-counters-repaired.md}
+
+  - name: "with two control planes the correction can arrive one export after the repair: quiet"
+    interval: 15s
+    input_series:
+      - series: 'tollgate_budget_repaired_total{instance="c1",job="tollgate-control-plane"}'
+        values: '0x59 1x100'
+      - series: 'tollgate_corrections_total{instance="c2",job="tollgate-control-plane"}'
+        values: '0x60 1x100'
+    alert_rule_test:
+      - eval_time: 16m
+        alertname: BudgetCountersRepaired
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: BudgetCountersRepaired
+        exp_alerts: []
+
+  - name: "Redis lost everything: fires, also right after a correction"
+    interval: 15s
+    input_series:
+      - series: 'tollgate_budget_lost_total{instance="c1",job="tollgate-control-plane"}'
+        values: '0x59 1x100'
+      - series: 'tollgate_corrections_total{instance="c1",job="tollgate-control-plane"}'
+        values: '0x55 1x100'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: RedisDataLost
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: RedisDataLost
+        exp_alerts:
+          - exp_labels: {severity: "ticket"}
+            exp_annotations: {summary: "Redis had lost its data. Requests were refused until the counters were back.", runbook: docs/runbooks/budget-counters-repaired.md}
+      - eval_time: 29m
+        alertname: RedisDataLost
+        exp_alerts: []
+
+  - name: "a control plane that starts and finds an empty Redis: fires"
+    interval: 15s
+    input_series:
+      - series: 'tollgate_budget_lost_total{instance="c1",job="tollgate-control-plane"}'
+        values: '_x20 1x100'
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: RedisDataLost
+        exp_alerts:
+          - exp_labels: {severity: "ticket"}
+            exp_annotations: {summary: "Redis had lost its data. Requests were refused until the counters were back.", runbook: docs/runbooks/budget-counters-repaired.md}
+
+  - name: "the gateway and the control plane report: quiet"
+    interval: 15s
+    input_series:
+      - series: 'tollgate_policy_age_seconds{instance="g1",job="tollgate-gateway"}'
+        values: '5x80'
+      - series: 'dotnet_process_memory_working_set_bytes{job="tollgate-control-plane"}'
+        values: '1x80'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: TelemetryMissing
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: TelemetryMissing
+        exp_alerts: []
+
+  - name: "a gateway stops: fires although its series is still visible"
+    interval: 15s
+    input_series:
+      - series: 'tollgate_policy_age_seconds{instance="g1",job="tollgate-gateway"}'
+        values: '5x20'
+      - series: 'dotnet_process_memory_working_set_bytes{job="tollgate-control-plane"}'
+        values: '1x80'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: TelemetryMissing
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: TelemetryMissing
+        exp_alerts:
+          - exp_labels: {severity: "page"}
+            exp_annotations: {summary: "A gateway or the control plane sends no metrics, so the other alerts may miss a fault.", runbook: docs/runbooks/telemetry-missing.md}
+
+  - name: "a gap shorter than 2 minutes stays quiet"
+    interval: 15s
+    input_series:
+      - series: 'tollgate_policy_age_seconds{instance="g1",job="tollgate-gateway"}'
+        values: '5x20 _x6 5x50'
+      - series: 'dotnet_process_memory_working_set_bytes{job="tollgate-control-plane"}'
+        values: '1x80'
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: TelemetryMissing
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: TelemetryMissing
+        exp_alerts: []
+
+  - name: "no gateway has ever reported: fires"
+    interval: 15s
+    input_series:
+      - series: 'dotnet_process_memory_working_set_bytes{job="tollgate-control-plane"}'
+        values: '1x80'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: TelemetryMissing
+        exp_alerts:
+          - exp_labels: {severity: "page"}
+            exp_annotations: {summary: "A gateway or the control plane sends no metrics, so the other alerts may miss a fault.", runbook: docs/runbooks/telemetry-missing.md}
+
+  - name: "its own gauges are silent while Redis is away: quiet"
+    interval: 15s
+    input_series:
+      - series: 'tollgate_policy_age_seconds{instance="g1",job="tollgate-gateway"}'
+        values: '5x80'
+      - series: 'dotnet_process_memory_working_set_bytes{job="tollgate-control-plane"}'
+        values: '1x80'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: TelemetryMissing
+        exp_alerts: []
+
+  - name: "the control plane is missing: fires"
+    interval: 15s
+    input_series:
+      - series: 'tollgate_policy_age_seconds{instance="g1",job="tollgate-gateway"}'
+        values: '5x80'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: TelemetryMissing
+        exp_alerts:
+          - exp_labels: {severity: "page", job: "tollgate-control-plane"}
+            exp_annotations: {summary: "A gateway or the control plane sends no metrics, so the other alerts may miss a fault.", runbook: docs/runbooks/telemetry-missing.md}

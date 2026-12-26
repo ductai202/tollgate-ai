@@ -27,6 +27,9 @@ public sealed class ControlPlaneDb(DbContextOptions<ControlPlaneDb> options) : D
     /// <summary>True after a save that changed something a snapshot is made from.</summary>
     public bool PolicyChanged { get; private set; }
 
+    /// <summary>Runs after the commit of an admin request, for what may only be counted then.</summary>
+    public Action? Committed { get; set; }
+
     /// <summary>Limits the current transaction to one tenant. The setting ends with it.</summary>
     public async Task UseTenantAsync(string id, CancellationToken cancel)
     {
@@ -261,4 +264,12 @@ public sealed class ControlPlaneDb(DbContextOptions<ControlPlaneDb> options) : D
             }
         }
     }
+}
+
+/// <summary>How every part of the control plane connects.</summary>
+public static class Connection
+{
+    /// <summary>Without a name, the metrics of Npgsql would show the address, the database, and the user.</summary>
+    public static DbContextOptionsBuilder UseTollgate(this DbContextOptionsBuilder options, string? connection) =>
+        options.UseNpgsql(connection, npgsql => npgsql.ConfigureDataSource(static source => source.Name = "tollgate-db"));
 }

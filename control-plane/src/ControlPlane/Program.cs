@@ -57,7 +57,8 @@ builder.Services.AddAuthentication().AddJwtBearer(bearer =>
 builder.Services.AddAuthorizationBuilder()
     .SetFallbackPolicy(new AuthorizationPolicyBuilder(JwtBearerDefaults.AuthenticationScheme).RequireAuthenticatedUser().Build());
 
-builder.Services.AddDbContext<ControlPlaneDb>(db => db.UseNpgsql(builder.Configuration.GetConnectionString("ControlPlane")));
+builder.Services.AddDbContext<ControlPlaneDb>(db => db.UseTollgate(builder.Configuration.GetConnectionString("ControlPlane")));
+builder.AddTelemetry();
 builder.Services.AddSingleton<PlatformAdministrators>();
 builder.Services.AddSingleton<GatewayTokens>();
 builder.Services.AddScoped<AuditLog>();

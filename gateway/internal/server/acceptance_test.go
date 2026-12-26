@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 )
 
 // The numbers match the acceptance table in docs/ROADMAP.md.
@@ -262,7 +264,11 @@ func TestAcceptance09TelemetryHoldsNoSecretsOrContent(t *testing.T) {
 	if len(spans) < len(bodies) {
 		t.Fatalf("only %d spans recorded", len(spans))
 	}
-	telemetry := h.logs.String() + fmt.Sprintf("%+v", spans)
+	var metrics metricdata.ResourceMetrics
+	if err := h.reader.Collect(t.Context(), &metrics); err != nil || len(metrics.ScopeMetrics) == 0 {
+		t.Fatalf("metrics: %v", err)
+	}
+	telemetry := h.logs.String() + fmt.Sprintf("%+v %+v", spans, metrics)
 	for name, forbidden := range map[string]string{"content": canary, "API key": secret, "provider detail": "scripted provider detail"} {
 		if strings.Contains(telemetry, forbidden) {
 			t.Errorf("telemetry contains %s", name)
@@ -290,7 +296,7 @@ func TestEveryRequestRecordsPolicyVersion(t *testing.T) {
 	if line.RequestID == "" || line.RequestID != resp.Header.Get("X-Request-Id") {
 		t.Errorf("request ID: log %q, header %q", line.RequestID, resp.Header.Get("X-Request-Id"))
 	}
-	if spans := h.spans.GetSpans(); len(spans) != 2 || line.TraceID != spans[0].SpanContext.TraceID().String() {
+	if spans := h.spans.GetSpans(); len(spans) != 3 || line.TraceID != spans[0].SpanContext.TraceID().String() {
 		t.Errorf("trace %q does not match %d spans", line.TraceID, len(spans))
 	}
 }

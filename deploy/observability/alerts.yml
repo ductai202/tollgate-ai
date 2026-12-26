@@ -1,0 +1,140 @@
+# The limits are first values, which the load tests of Phase 7c give a basis.
+# The windows expect an export interval of 20 seconds or less. The default is 15.
+#
+# Pushed series stay visible for 5 minutes after their process stops. So a rule about
+# a state asks only for the last minute, with last_over_time. Otherwise it would go on
+# after a restart that solved the problem.
+groups:
+  - name: tollgate-recording
+    rules:
+      # How many gateways should report. Change the number here.
+      - record: tollgate:gateways_expected
+        expr: vector(1)
+
+      # 1 for half a minute after the repair of a budget counter, unless a correction
+      # by hand was made in the 10 minutes before it. A counter that has just
+      # appeared has no increase yet, so a new series counts too, but not one that
+      # comes back after a gap with its old value. It looks 30 seconds back, because
+      # another control plane can send the correction a little later.
+      - record: tollgate:budget_repairs_unexplained
+        expr: |
+          (
+            group(
+                 (tollgate_budget_repaired_total offset 30s > last_over_time(tollgate_budget_repaired_total[1h] offset 1m))
+              or (tollgate_budget_repaired_total offset 30s > 0 unless last_over_time(tollgate_budget_repaired_total[1h] offset 1m))
+            )
+          )
+          unless on ()
+          (
+                 (increase(tollgate_corrections_total[11m]) > 0)
+              or (tollgate_corrections_total > 0 unless tollgate_corrections_total offset 11m)
+          )
+
+      # The same for the loss of all counters. No correction explains that.
+      - record: tollgate:budget_losses
+        expr: |
+          group(
+               (tollgate_budget_lost_total > last_over_time(tollgate_budget_lost_total[1h] offset 30s))
+            or (tollgate_budget_lost_total > 0 unless last_over_time(tollgate_budget_lost_total[1h] offset 30s))
+          )
+
+  - name: tollgate
+    rules:
+      # Our fault: a panic, no usable policy, or Redis could not be asked. A client
+      # mistake, a limit, and an error of a provider are not.
+      - alert: GatewayErrors
+        expr: |
+          sum(
+               rate(tollgate_requests_total{outcome="panic"}[2m])
+            or rate(tollgate_requests_total{error_code=~"policy_expired|admission_unavailable"}[2m])
+          )
+          / sum(rate(tollgate_requests_total[2m]))
+          > 0.02
+        for: 5m
+        labels: { severity: page }
+        annotations:
+          summary: More than 2 percent of requests fail because of the gateway.
+          runbook: docs/runbooks/gateway-errors.md
+
+      - alert: GatewayOverhead
+        expr: histogram_quantile(0.99, sum by (le) (rate(tollgate_overhead_seconds_bucket[5m]))) > 0.05
+        for: 10m
+        labels: { severity: ticket }
+        annotations:
+          summary: The gateway adds more than 50 ms to the slowest 1 percent of requests.
+          runbook: docs/runbooks/gateway-overhead.md
+
+      # Probing counts as open: a circuit that fails its probes never closed. But a
+      # circuit that nobody uses stays probing too, so calls must still fail. Between
+      # two probes are at most about 2.5 minutes. The very first failures of a
+      # deployment have no increase yet, so then the alert is one probe later.
+      - alert: CircuitOpen
+        expr: |
+          max by (deployment) (last_over_time(tollgate_circuit_state[1m])) > 0
+          and on (deployment)
+          sum by (deployment) (increase(tollgate_provider_calls_total{outcome!~"completed|client_cancelled"}[4m])) > 0
+        for: 5m
+        labels: { severity: ticket }
+        annotations:
+          summary: "The deployment {{ $labels.deployment }} has been switched off for 5 minutes because it keeps failing."
+          runbook: docs/runbooks/circuit-open.md
+
+      # The reasons for which nobody is admitted, when they are most of all admissions.
+      - alert: AdmissionUnavailable
+        expr: |
+          sum(rate(tollgate_admissions_refused_total{reason=~"unavailable|not_rebuilt|backlog"}[1m]))
+          > 0.5 * (sum(rate(tollgate_redis_duration_seconds_count{operation="admit"}[1m])) or vector(0))
+          and sum(rate(tollgate_admissions_refused_total{reason=~"unavailable|not_rebuilt|backlog"}[1m])) > 0
+        for: 1m
+        labels: { severity: page }
+        annotations:
+          summary: The gateway cannot check limits in Redis, so requests are refused.
+          runbook: docs/runbooks/admission-unavailable.md
+
+      - alert: PolicyOld
+        expr: max(last_over_time(tollgate_policy_age_seconds[1m])) > 300
+        labels: { severity: page }
+        annotations:
+          summary: A gateway has a policy older than 5 minutes. At 15 minutes it refuses everything.
+          runbook: docs/runbooks/policy-old.md
+
+      - alert: UsageWaiting
+        expr: max(last_over_time(tollgate_usage_waiting[1m])) > 10000 or max(last_over_time(tollgate_usage_waiting_age_seconds[1m])) > 300
+        labels: { severity: page }
+        annotations:
+          summary: Usage is not reaching the ledger. At 100,000 waiting events admission stops.
+          runbook: docs/runbooks/usage-waiting.md
+
+      - alert: RevocationWaiting
+        expr: max(last_over_time(tollgate_revocations_waiting_age_seconds[1m])) > 30
+        labels: { severity: page }
+        annotations:
+          summary: A revocation is older than 30 seconds, so a revoked key may still work.
+          runbook: docs/runbooks/revocation-waiting.md
+
+      - alert: BudgetCountersRepaired
+        expr: max_over_time(tollgate:budget_repairs_unexplained[10m]) > 0
+        labels: { severity: ticket }
+        annotations:
+          summary: A budget counter was repaired without a correction by hand. Redis probably lost data.
+          runbook: docs/runbooks/budget-counters-repaired.md
+
+      - alert: RedisDataLost
+        expr: max_over_time(tollgate:budget_losses[10m]) > 0
+        labels: { severity: ticket }
+        annotations:
+          summary: Redis had lost its data. Requests were refused until the counters were back.
+          runbook: docs/runbooks/budget-counters-repaired.md
+
+      # This looks at the last 2 minutes. The control plane is known by a metric of
+      # .NET, because its own gauges are silent while it cannot ask Redis.
+      - alert: TelemetryMissing
+        expr: |
+          (count(present_over_time(tollgate_policy_age_seconds{job="tollgate-gateway"}[2m])) or vector(0))
+            < scalar(tollgate:gateways_expected)
+          or absent_over_time(dotnet_process_memory_working_set_bytes{job="tollgate-control-plane"}[2m])
+        for: 2m
+        labels: { severity: page }
+        annotations:
+          summary: A gateway or the control plane sends no metrics, so the other alerts may miss a fault.
+          runbook: docs/runbooks/telemetry-missing.md

@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 
@@ -73,6 +74,7 @@ type Server struct {
 	logger      *slog.Logger
 	tracer      trace.Tracer
 	traces      propagation.TextMapPropagator
+	metrics     *metrics
 	upstream    *http.Client
 	speeds      *speeds
 	circuits    *circuits
@@ -98,10 +100,13 @@ type Gate interface {
 	Close(ctx context.Context, request admission.Request, result *admission.Result) error
 }
 
+// chatOperation names the only requests that are measured. Others cost nothing.
+const chatOperation = "chat.completions"
+
 // New returns a server that enforces the policy in the store. It asks for a
 // credential on each call, so a secret can be added or replaced at any time. A
 // nil gate admits everything, which is only right for policy without limits.
-func New(config Config, policies *policy.Store, credentials Credentials, gate Gate, logger *slog.Logger, tracers trace.TracerProvider) *Server {
+func New(config Config, policies *policy.Store, credentials Credentials, gate Gate, logger *slog.Logger, tracers trace.TracerProvider, meters metric.MeterProvider) *Server {
 	s := &Server{
 		config:      config,
 		policies:    policies,
@@ -116,9 +121,10 @@ func New(config Config, policies *policy.Store, credentials Credentials, gate Ga
 		settling:    make(chan struct{}, mostUnsettled),
 		doubtful:    make(chan struct{}, mostUnsettled/10),
 	}
+	s.metrics = newMetrics(meters, s)
 	s.life, s.endLife = context.WithCancel(context.Background())
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /v1/chat/completions", s.handle("chat.completions", s.chat))
+	mux.HandleFunc("POST /v1/chat/completions", s.handle(chatOperation, s.chat))
 	mux.HandleFunc("GET /v1/models", s.handle("models", s.models))
 	mux.HandleFunc("/", s.handle("not_found", s.notFound))
 	s.public = &http.Server{

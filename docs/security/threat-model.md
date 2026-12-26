@@ -33,7 +33,7 @@ Method: STRIDE per trust boundary, cross-checked against the OWASP API Security 
 | T-06 | Forged or altered policy snapshot | Tampering | Authenticated TLS channel, validation, and the local host allowlist, which a snapshot cannot extend | 4 |
 | T-07 | Runaway usage (API4, LLM10) | Denial of service | Size limits, enforced output limits, rate and concurrency limits, budgets, deadlines | 2, 5 |
 | T-08 | Slow or oversized streams exhaust memory | Denial of service | Bounded buffers, write timeouts, header and body timeouts | 2 |
-| T-09 | Secrets or prompts leak into telemetry (LLM02) | Information disclosure | Field allowlist for logs, redacted types for secrets, canary scan in CI | 2 |
+| T-09 | Secrets or prompts leak into telemetry (LLM02) | Information disclosure | Field allowlist for logs, redacted types for secrets, bounded labels for metrics, canary scan over logs, traces, and metrics in CI | 2, 7 |
 | T-10 | Provider error text reveals account details | Information disclosure | Errors are mapped. The raw text goes only to restricted logs, after redaction | 3 |
 | T-11 | Data sent to a disallowed region or retention class | Information disclosure | Hard routing filter. Property tests | 6 |
 | T-12 | Administrator denies making a change | Repudiation | Audit event in the same transaction. The application role cannot update or delete it | 4 |
