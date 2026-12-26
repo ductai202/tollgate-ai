@@ -10,9 +10,6 @@ import (
 	"net/http/httptrace"
 	"sync/atomic"
 	"time"
-
-	"github.com/ductai202/tollgate-ai/gateway/internal/policy"
-	"github.com/ductai202/tollgate-ai/gateway/internal/provider"
 )
 
 func newUpstreamClient(config Config) *http.Client {
@@ -35,17 +32,17 @@ func newUpstreamClient(config Config) *http.Client {
 
 // send posts a request. The second result reports whether the provider may have
 // received it, which decides if a failure is certain or not.
-func (s *Server) send(ctx context.Context, deployment *policy.Deployment, adapter provider.Adapter, call *provider.Call, credential string) (*http.Response, bool, error) {
+func (s *Server) send(ctx context.Context, at *attempt) (*http.Response, bool, error) {
 	var sent atomic.Bool
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{WroteHeaders: func() { sent.Store(true) }})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, deployment.BaseURL+call.Path, bytes.NewReader(call.Body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, at.deployment.BaseURL+at.call.Path, bytes.NewReader(at.call.Body))
 	if err != nil {
 		return nil, false, err
 	}
-	maps.Copy(req.Header, call.Header)
+	maps.Copy(req.Header, at.call.Header)
 	req.Header.Set("Content-Type", "application/json")
-	if deployment.NeedsCredential() {
-		adapter.Authorize(req.Header, credential)
+	if at.deployment.NeedsCredential() {
+		at.adapter.Authorize(req.Header, at.credential)
 	}
 	resp, err := s.upstream.Do(req)
 	return resp, sent.Load(), err

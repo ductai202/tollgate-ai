@@ -155,11 +155,11 @@ func priced(snapshot string) string {
 }
 
 func TestTokenCountsStayInTheContract(t *testing.T) {
-	attempt := admission.Attempt{InputTokens: 1, OutputTokens: 2}
-	ex := &exchange{reserved: &admission.Request{Attempt: attempt}, outcome: outcomeCompleted, deployment: &policy.Deployment{}}
+	estimate := admission.Attempt{InputTokens: 1, OutputTokens: 2}
+	at := &attempt{reserved: &admission.Request{Attempt: estimate}, outcome: outcomeCompleted, deployment: &policy.Deployment{}}
 	for reported, want := range map[int64][2]int64{math.MaxInt64: {admission.MostTokens, admission.MostTokens}, -5: {1, 2}, 7: {7, 7}} {
-		ex.usage = &api.Usage{PromptTokens: &reported, CompletionTokens: &reported}
-		if got := ex.result(); got.InputTokens != want[0] || got.OutputTokens != want[1] {
+		at.usage = &api.Usage{PromptTokens: &reported, CompletionTokens: &reported}
+		if got := at.result(); got.InputTokens != want[0] || got.OutputTokens != want[1] {
 			t.Errorf("%d = %+v", reported, got)
 		}
 	}
@@ -307,7 +307,7 @@ func TestChargesWhatWasReallyUsed(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			gate := &scriptedGate{}
-			h := start(t, options{gate: gate, snapshot: priced})
+			h := start(t, options{gate: gate, snapshot: priced, config: oneAttempt})
 			resp := h.post(chatBody(test.stream, "fake:"+test.script, ""))
 			_, _ = io.ReadAll(resp.Body)
 			eventually(t, "settlement", func() bool { return len(gate.settled()) == 1 })
@@ -356,7 +356,7 @@ func TestChargesWhatWasReallyUsed(t *testing.T) {
 
 func TestAnUnreachableProviderCostsNoTokens(t *testing.T) {
 	gate := &scriptedGate{}
-	h := start(t, options{gate: gate, snapshot: func(s string) string { return s }})
+	h := start(t, options{gate: gate, config: oneAttempt})
 	h.policies.Current().Deployments[0].BaseURL = "http://127.0.0.1:1"
 	h.post(chatBody(false, "hi", ""))
 	eventually(t, "settlement", func() bool { return len(gate.settled()) == 1 })

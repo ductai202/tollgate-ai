@@ -161,10 +161,11 @@ func TestSlowRequestBodyTimesOut(t *testing.T) {
 func TestOversizedProviderOutputIsRefused(t *testing.T) {
 	h := start(t, options{config: func(c *Config) { c.MaxEventBytes, c.MaxResponseBytes = 1000, 1000 }})
 	script := `fake:{"text":"` + strings.Repeat("x", 3000) + `"}`
-	if got := readStream(t, h.post(chatBody(true, script, ""))); got.err == nil || got.err.Code != "stream_interrupted" {
-		t.Errorf("stream: %+v", got)
+	resp := h.post(chatBody(true, script, ""))
+	if e := readError(t, resp.Body); resp.StatusCode != http.StatusBadGateway || e.Code != "provider_outcome_unknown" {
+		t.Errorf("stream: %d %+v", resp.StatusCode, e)
 	}
-	resp := h.post(chatBody(false, script, ""))
+	resp = h.post(chatBody(false, script, ""))
 	if e := readError(t, resp.Body); resp.StatusCode != http.StatusBadGateway || e.Code != "provider_error" {
 		t.Errorf("non-streaming: %d %+v", resp.StatusCode, e)
 	}

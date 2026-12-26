@@ -2,9 +2,9 @@
 
 An enterprise, multi-tenant AI gateway that gives applications and AI agents one secure, observable, cost-governed interface to multiple LLM providers.
 
-> **Status: Phase 5 done, Phase 6 in progress.** The Go gateway has adapters for OpenAI and Anthropic, tested with prepared responses. It has not been run against either real API yet. The control plane manages tenants, API keys, and versioned model routing, and running gateways pick up each change within seconds. Request, token, and concurrency limits hold across gateways, and a revoked key stops in about a second. Monthly budgets block before they are exceeded, apart from small estimation errors, and every charged attempt is in a ledger. Limits and the ledger recover from a killed gateway, an emptied Redis, and a stopped PostgreSQL. A model name can lead to several deployments, chosen by priority, cost, or latency, but there is no failover between them yet. Nobody has tested it for security or load, so the project is not ready for real use. The rest of this README describes the intended design.
+> **Status: Phase 5 done, Phase 6 in progress.** The Go gateway has adapters for OpenAI and Anthropic, tested with prepared responses. It has not been run against either real API yet. The control plane manages tenants, API keys, and versioned model routing, and running gateways pick up each change within seconds. Request, token, and concurrency limits hold across gateways, and a revoked key stops in about a second. Monthly budgets block before they are exceeded, apart from small estimation errors, and every charged attempt is in a ledger. Limits and the ledger recover from a killed gateway, an emptied Redis, and a stopped PostgreSQL. A model name can lead to several deployments, chosen by priority, cost, or latency, and a failed call is repeated or moves to the next one. Circuit breakers are not built yet. Nobody has tested it for security or load, so the project is not ready for real use. The rest of this README describes the intended design.
 >
-> What has been tested, and how: [Phase 2](docs/evidence/phase-2.md), [Phase 3](docs/evidence/phase-3.md), and Phase [4a](docs/evidence/phase-4a.md), [4b](docs/evidence/phase-4b.md), [4c](docs/evidence/phase-4c.md), [5a](docs/evidence/phase-5a.md), [5b](docs/evidence/phase-5b.md), [5c](docs/evidence/phase-5c.md), and [6a](docs/evidence/phase-6a.md) evidence.
+> What has been tested, and how: [Phase 2](docs/evidence/phase-2.md), [Phase 3](docs/evidence/phase-3.md), and Phase [4a](docs/evidence/phase-4a.md), [4b](docs/evidence/phase-4b.md), [4c](docs/evidence/phase-4c.md), [5a](docs/evidence/phase-5a.md), [5b](docs/evidence/phase-5b.md), [5c](docs/evidence/phase-5c.md), [6a](docs/evidence/phase-6a.md), and [6b](docs/evidence/phase-6b.md) evidence.
 
 ## Try it
 
@@ -44,7 +44,7 @@ The data plane never calls the control plane synchronously per LLM request. It s
 - [Phase 3 review guide, with diagrams](docs/guides/phase-3-review.md)
 - [Phase 4 design](docs/architecture/control-plane.md) with diagrams in the review guides for [4a](docs/guides/phase-4a-review.md), [4b](docs/guides/phase-4b-review.md), and [4c](docs/guides/phase-4c-review.md)
 - [Phase 5 design](docs/architecture/limits-and-ledger.md), with diagrams in the review guides for [5a](docs/guides/phase-5a-review.md), [5b](docs/guides/phase-5b-review.md), and [5c](docs/guides/phase-5c-review.md)
-- [Phase 6 design](docs/architecture/routing-and-resilience.md), with diagrams in the review guide for [6a](docs/guides/phase-6a-review.md)
+- [Phase 6 design](docs/architecture/routing-and-resilience.md), with diagrams in the review guides for [6a](docs/guides/phase-6a-review.md) and [6b](docs/guides/phase-6b-review.md)
 
 ## Repository layout
 

@@ -8,21 +8,21 @@ import (
 
 	"github.com/ductai202/tollgate-ai/gateway/internal/admission"
 	"github.com/ductai202/tollgate-ai/gateway/internal/api"
-	"github.com/ductai202/tollgate-ai/gateway/internal/policy"
 )
 
-// admit asks the counters whether the request may start. Nothing may be sent to
+// admit asks the counters whether the attempt may start. Nothing may be sent to
 // a provider before it returns nil.
-func (ex *exchange) admit(key *policy.Key, input, output int64) *api.Error {
+func (ex *exchange) admit(at *attempt) *api.Error {
 	gate := ex.server.gate
 	if gate == nil {
 		return nil
 	}
-	price := ex.deployment.Price
+	key, price := ex.plan.key, at.deployment.Price
+	input, output := admission.EstimateInput(at.call.Body), ex.maxOutput()
 	request := admission.Request{
 		Attempt: admission.Attempt{
-			RequestID: ex.requestID, Number: 1, TenantID: key.TenantID, ProjectID: key.ProjectID, KeyID: key.ID,
-			Alias: ex.decision.Alias.Name, DeploymentID: ex.deployment.ID, PriceVersion: price.Version, PolicyVersion: ex.snapshot.Version,
+			RequestID: ex.requestID, Number: at.number, TenantID: key.TenantID, ProjectID: key.ProjectID, KeyID: key.ID,
+			Alias: ex.decision.Alias.Name, DeploymentID: at.deployment.ID, PriceVersion: price.Version, PolicyVersion: ex.snapshot.Version,
 			InputTokens: input, OutputTokens: output,
 		},
 		Scopes: ex.snapshot.LimitsFor(key),
@@ -32,7 +32,7 @@ func (ex *exchange) admit(key *policy.Key, input, output int64) *api.Error {
 	defer cancel()
 	decision, err := gate.Admit(ctx, request)
 	if err != nil {
-		ex.detail = err.Error()
+		ex.note(err.Error())
 		if !errors.Is(err, admission.ErrNotAsked) {
 			ex.server.settle(ex.server.doubtful, request, nil) // the answer may have been lost after the reservation was made
 		}
@@ -41,42 +41,50 @@ func (ex *exchange) admit(key *policy.Key, input, output int64) *api.Error {
 	if decision.Refused != "" {
 		return errLimit(decision)
 	}
-	ex.reserved = &request
+	at.reserved = &request
 	return nil
 }
 
-// settle closes the reservation after the client has its answer. The next
-// request on the same connection waits for it, so it finds the lease returned.
+// maxOutput is the longest answer that is paid for, in tokens.
+func (ex *exchange) maxOutput() int64 {
+	return ex.plan.request.MaxOutput(ex.decision.Alias.DefaultMaxOutputTokens)
+}
+
+// settle closes the reservation of the last attempt, once. At the end of a request
+// the client has its answer already. The next request on the same connection waits
+// for it, so it finds the lease returned.
 func (ex *exchange) settle() {
-	if ex.reserved == nil {
+	at := ex.current()
+	if at.reserved == nil || at.closed {
 		return
 	}
-	result := ex.result()
+	at.closed = true
+	result := at.result()
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ex.r.Context()), ex.server.config.AdmissionTimeout)
 	defer cancel()
-	if err := ex.server.gate.Close(ctx, *ex.reserved, result); err != nil {
-		ex.server.settle(ex.server.settling, *ex.reserved, result)
+	if err := ex.server.gate.Close(ctx, *at.reserved, result); err != nil {
+		ex.server.settle(ex.server.settling, *at.reserved, result)
 	}
 }
 
 // result says what to charge, or nil if the provider did nothing. Without the
 // provider's numbers it charges the estimate in full.
-func (ex *exchange) result() *admission.Result {
-	if ex.unexecuted {
+func (at *attempt) result() *admission.Result {
+	if at.unexecuted {
 		return nil
 	}
-	attempt := ex.reserved.Attempt
+	estimate := at.reserved.Attempt
 	result := &admission.Result{
-		Kind: admission.UncertainHold, Basis: admission.Estimated, Outcome: ex.outcome,
-		InputTokens: attempt.InputTokens, OutputTokens: attempt.OutputTokens, Cost: ex.reserved.Cost,
+		Kind: admission.UncertainHold, Basis: admission.Estimated, Outcome: at.outcome,
+		InputTokens: estimate.InputTokens, OutputTokens: estimate.OutputTokens, Cost: at.reserved.Cost,
 	}
-	if ex.outcome == outcomeCompleted {
+	if at.outcome == outcomeCompleted {
 		result.Kind = admission.Settlement
 	}
-	if input, output, ok := ex.usage.Counts(); ok {
+	if input, output, ok := at.usage.Counts(); ok {
 		result.Kind, result.Basis = admission.Settlement, admission.ProviderReported
 		result.InputTokens, result.OutputTokens = min(input, admission.MostTokens), min(output, admission.MostTokens)
-		result.Cost = ex.deployment.Price.Cost(result.InputTokens, result.OutputTokens)
+		result.Cost = at.deployment.Price.Cost(result.InputTokens, result.OutputTokens)
 	}
 	return result
 }

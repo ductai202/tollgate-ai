@@ -61,7 +61,7 @@ func TestAcceptance03InterruptedStreamIsNeverComplete(t *testing.T) {
 				script := fmt.Sprintf(`fake:{"text":"abc","chunk_runes":1,%q:%d}`, failure, position)
 				resp := h.post(chatBody(true, script, ""))
 				if resp.StatusCode != http.StatusOK {
-					if e := readError(t, resp.Body); position != 0 || resp.StatusCode != http.StatusBadGateway {
+					if e := readError(t, resp.Body); position > 1 || resp.StatusCode != http.StatusBadGateway { // a role alone is no output
 						t.Errorf("status %d, error %+v", resp.StatusCode, e)
 					}
 					return
@@ -109,7 +109,7 @@ func TestAcceptance04ClientDisconnectCancelsProvider(t *testing.T) {
 		return runtime.NumGoroutine() <= before+2
 	})
 	eventually(t, "a log line for each client", func() bool {
-		return strings.Count(h.logs.String(), `"outcome":"client_cancelled"`) == clients
+		return strings.Count(h.logs.String(), `"outcome":"client_cancelled","status"`) == clients
 	})
 }
 

@@ -17,8 +17,8 @@ sequenceDiagram
     participant P as Provider
     C->>H: POST /v1/chat/completions
     H->>X: create exchange, start trace
-    X->>X: authenticate, read body, parse, route
-    X->>R: start
+    X->>X: authenticate, read body, parse, route, reserve
+    X->>R: start (again if this attempt fails)
     R->>P: send request
     loop each event
         P-->>R: event
@@ -45,6 +45,7 @@ sequenceDiagram
 | [`server/reserve.go`](../../gateway/internal/server/reserve.go) | Reserves before the call, settles after it | A `try`/`finally` around the call |
 | [`provider/provider.go`](../../gateway/internal/provider/provider.go) | Translates to and from each provider's format | Strategy behind an interface |
 | [`server/upstream.go`](../../gateway/internal/server/upstream.go) | Calls the provider | A typed `HttpClient` |
+| [`server/attempts.go`](../../gateway/internal/server/attempts.go) | Tries again, or moves to the next provider | A Polly pipeline with retry and fallback |
 | [`server/chat.go`](../../gateway/internal/server/chat.go) | Streaming and cancellation | A streaming endpoint |
 | [`sse/reader.go`](../../gateway/internal/sse/reader.go) | Splits bytes into events | A parser over `PipeReader` |
 
@@ -288,6 +289,39 @@ Three techniques in it:
 
   Unlike an exception, the function returns the error **and** the decision. The log needs both.
 
+### A loop that returns its failures
+
+In C#, retry is often a Polly pipeline around a call that throws. Here it is a plain loop in `run`, because the rules need facts that a generic library does not have: whether the client has output, whether the provider may have billed, and which reservation is open.
+
+`try` does not throw, and does not answer the client. It returns `nil`, or a value that describes the failure:
+
+```go
+type failure struct {
+	outcome   string
+	err       *api.Error // for the client, or nil if nobody is left to tell
+	again     scope
+	uncertain bool // the provider may have done the work. Only the alias can allow a repeat
+}
+```
+
+So one place decides what happens next, and the client hears of a failure only when nothing follows.
+
+`scope` is Go's form of an enum. `iota` counts up from 0 in a `const` block, so `nowhere` is the zero value: a failure that says nothing is not repeated.
+
+```go
+type scope int
+
+const (
+	nowhere scope = iota
+	elsewhere
+	anywhere
+)
+```
+
+`exchange` belongs to the whole request, and `attempt` to one call. What differs between two calls, such as the credential, the usage, or the reservation, is only in `attempt`. Nothing of a failed call can leak into the next one, because the next one is a new object.
+
+**A channel that never fires.** `pause` waits for a timer, a keep-alive, or cancellation. For a request without a stream, `quiet` returns a `nil` channel. In a `select`, a `nil` channel is never ready, so that case is simply off. In C#, you would pass a `Task` that never completes to `Task.WhenAny`.
+
 ### Background worker
 
 `Poller.Run` is what `ExecuteAsync` of a `BackgroundService` is in C#:
@@ -440,7 +474,7 @@ A stream has two slow sides. The gateway must notice a silent provider and still
 
 ```go
 items := make(chan received)
-go ex.receive(ctx, cancel, adapter, call, items)
+go ex.receive(ctx, cancel, at, &unexecuted, items)
 ```
 
 This channel has **no buffer**: a send waits until the other side takes the item. If the client is slow, `relayStream` is slow, `receive` stops reading, and TCP slows the provider down. This is **backpressure**, and it keeps memory small however long the answer is. The nearest C# code is `Channel.CreateBounded<Received>(1)`, which can hold one item.
@@ -450,11 +484,10 @@ This channel has **no buffer**: a send waits until the other side takes the item
 ```go
 select {
 case item, open = <-items:
-case <-silence.C:
-	if err := ex.sendEvent(": keep-alive\n\n"); err != nil {
-		// ...
+case <-ex.quiet():
+	if err := ex.sendEvent(keepAlive); err != nil {
+		// ... the client is gone
 	}
-	silence.Reset(interval)
 	continue
 }
 ```

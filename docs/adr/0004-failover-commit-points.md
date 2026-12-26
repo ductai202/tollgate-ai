@@ -38,16 +38,16 @@ Attempts with an uncertain outcome are retried only when the alias opts in, exce
 
 ## Implementation
 
-Built today: no retry and no fallback. The pieces the rule will use exist:
+Built in Phase 6b:
 
-- `sendEvent` in [chat.go](../../gateway/internal/server/chat.go) records HTTP commit, and `relayStream` sends keep-alive comments and tracks whether any chunk was sent.
-- `send` in [upstream.go](../../gateway/internal/server/upstream.go) reports whether the provider may have received the request. `abort` in `chat.go` uses both facts to choose the error.
-- The chunk flag is also set by a chunk that holds only the role. Phase 6 must separate that from content commit.
-- `retry_uncertain` is read from the snapshot and has no effect yet.
+- `run` in [attempts.go](../../gateway/internal/server/attempts.go) is the loop. Each kind of failure says if another attempt may follow, and where. At most 3 attempts run within the client's deadline.
+- `relayStream` in [chat.go](../../gateway/internal/server/chat.go) holds back every chunk without output, such as one with only a role. The first text, tool call, refusal, or finish reason is content commit. After 64 KiB it lets go in any case, which also ends the chance to repeat.
+- `sendEvent` in `chat.go` records HTTP commit. Keep-alive comments go on while the gateway waits for another attempt.
+- `send` in [upstream.go](../../gateway/internal/server/upstream.go) reports whether the provider may have received the request. If it may have, only `retry_uncertain` allows another attempt.
+- Each attempt has its own reservation, which is closed before the next one is admitted.
+- If any attempt had an unknown outcome, the final error tells SDKs not to repeat the request.
 
-Designed, not built. Planned for Phase 6:
-
-- At most 3 attempts within the client's deadline, with backoff, full jitter, a 10% retry budget per deployment, and circuit breakers. See [Retries, failover, and streaming](../architecture/README.md#retries-failover-and-streaming). One reservation per attempt comes with Phase 5.
+Designed, not built. Planned for Phase 6c: the retry budget and circuit breakers of [ADR-0015](0015-circuits-and-retry-budget.md).
 
 ## Consequences
 

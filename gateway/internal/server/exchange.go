@@ -14,7 +14,6 @@ import (
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 
-	"github.com/ductai202/tollgate-ai/gateway/internal/admission"
 	"github.com/ductai202/tollgate-ai/gateway/internal/api"
 	"github.com/ductai202/tollgate-ai/gateway/internal/policy"
 )
@@ -34,25 +33,22 @@ const (
 // exchange is one request, its response, and the record kept about it. The
 // record never holds content, secrets, or text supplied by the client.
 type exchange struct {
-	server     *Server
-	w          http.ResponseWriter
-	r          *http.Request
-	span       trace.Span
-	requestID  string
-	snapshot   *policy.Snapshot // the same from start to end, nil if none may be used
-	credential string           // of the provider, for one call. It is never recorded
-	committed  bool             // response headers have been sent
+	server    *Server
+	w         http.ResponseWriter
+	r         *http.Request
+	span      trace.Span
+	requestID string
+	snapshot  *policy.Snapshot // the same from start to end, nil if none may be used
+	committed bool             // response headers have been sent
 
 	outcome, errorCode, detail string
-	status, providerStatus     int
-	stream                     bool
+	status                     int
+	stream, includeUsage       bool
+	silence                    *time.Timer // fires when a stream needs a keep-alive. Nil for other requests
 	key                        *policy.Key
-	decision                   policy.Decision    // every deployment that was considered
-	deployment                 *policy.Deployment // the chosen one, or nil
-	measured                   bool               // the answer was timed
-	usage                      *api.Usage
-	reserved                   *admission.Request // nil if nothing was reserved
-	unexecuted                 bool               // the provider surely did not run the request
+	decision                   policy.Decision // every deployment that was considered
+	plan                       *plan
+	attempts                   []*attempt // in order. Only the last one can be open
 }
 
 func (s *Server) handle(name string, next func(*exchange)) http.HandlerFunc {
@@ -96,18 +92,18 @@ func (ex *exchange) record(operation string, started time.Time) {
 		attributes = append(attributes,
 			slog.String("alias", alias.Name), slog.String("strategy", alias.Strategy), slog.Any("route", steps(ex.decision)))
 	}
-	if ex.deployment != nil {
-		attributes = append(attributes, slog.String("deployment", ex.deployment.ID))
-	}
-	if ex.providerStatus != 0 {
-		attributes = append(attributes, slog.Int("provider_status", ex.providerStatus))
-	}
-	if ex.reserved != nil {
-		attributes = append(attributes, slog.Int64("estimated_input_tokens", ex.reserved.Attempt.InputTokens),
-			slog.Int64("estimated_cost_micro_usd", ex.reserved.Cost))
-	}
-	if input, output, ok := ex.usage.Counts(); ok {
-		attributes = append(attributes, slog.Int64("prompt_tokens", input), slog.Int64("completion_tokens", output))
+	if last := ex.current(); last != nil {
+		attributes = append(attributes, slog.String("deployment", last.deployment.ID), slog.Any("attempts", tries(ex.attempts)))
+		if last.providerStatus != 0 {
+			attributes = append(attributes, slog.Int("provider_status", last.providerStatus))
+		}
+		if last.reserved != nil {
+			attributes = append(attributes, slog.Int64("estimated_input_tokens", last.reserved.Attempt.InputTokens),
+				slog.Int64("estimated_cost_micro_usd", last.reserved.Cost))
+		}
+		if input, output, ok := last.usage.Counts(); ok {
+			attributes = append(attributes, slog.Int64("prompt_tokens", input), slog.Int64("completion_tokens", output))
+		}
 	}
 	for _, a := range attributes {
 		if a.Key != "trace_id" {
@@ -161,13 +157,11 @@ func (ex *exchange) authenticate() (*policy.Key, *api.Error) {
 }
 
 // respond sends a successful JSON response.
-func (ex *exchange) respond(body []byte) {
+func (ex *exchange) respond(body []byte) error {
 	ex.outcome, ex.status = outcomeCompleted, http.StatusOK
 	ex.w.Header().Set("Content-Type", "application/json")
 	ex.w.Header().Set("Content-Length", strconv.Itoa(len(body))) // so the client does not wait for settle
-	if err := ex.write(body); err != nil {
-		ex.outcome = ex.writeFailure(err)
-	}
+	return ex.write(body)
 }
 
 // fail reports an error to the client. Once headers are sent, the only channel

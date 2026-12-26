@@ -1,6 +1,7 @@
 package server
 
 import (
+	"math"
 	"net/http"
 	"strconv"
 	"time"
@@ -88,7 +89,7 @@ func errDeadlineExceeded() *api.Error {
 // errFromResponse maps a provider's error response. The provider's own text is
 // withheld, because it can reveal account details.
 func errFromResponse(status int, header http.Header, outOfFunds bool) *api.Error {
-	final := header.Get("X-Should-Retry") == "false"
+	final, wait := header.Get("X-Should-Retry") == "false", parseRetryAfter(header.Get("Retry-After"))
 	switch {
 	case outOfFunds:
 		return &api.Error{
@@ -98,19 +99,25 @@ func errFromResponse(status int, header http.Header, outOfFunds bool) *api.Error
 	case status == http.StatusTooManyRequests || status == http.StatusServiceUnavailable || status == 529:
 		return &api.Error{
 			Status: http.StatusServiceUnavailable, Type: "provider_error", Code: "no_healthy_deployment",
-			Message: "The provider is overloaded or limiting requests.", RetryAfter: parseRetryAfter(header.Get("Retry-After")),
+			Message: "The provider is overloaded or limiting requests.", RetryAfter: wait,
 			NoRetry: final,
 		}
 	case status >= 500:
-		return errProvider("The provider failed to process the request.", final)
+		failed := errProvider("The provider failed to process the request.", final)
+		failed.RetryAfter = wait
+		return failed
 	default:
 		return errProvider("The provider refused the request.", true)
 	}
 }
 
+// parseRetryAfter reads both forms of the header, seconds and a date, as whole seconds.
 func parseRetryAfter(value string) time.Duration {
 	const longest = 3600
 	seconds, err := strconv.Atoi(value)
+	if date, notDate := http.ParseTime(value); notDate == nil {
+		seconds, err = int(math.Ceil(time.Until(date).Seconds())), nil
+	}
 	if err != nil || seconds < 0 {
 		return 0
 	}

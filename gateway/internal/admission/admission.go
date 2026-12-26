@@ -203,7 +203,7 @@ func (r *Redis) Admit(ctx context.Context, request Request) (Decision, error) {
 	keys := []string{"reservation:" + name, "closed:" + name, ends, "hydrated", events}
 	args := []any{
 		name, tokens(request.Attempt.InputTokens, request.Attempt.OutputTokens), request.Cost, r.options.Lease.Milliseconds(), attempt,
-		r.options.Rebuilt, r.options.MostEvents,
+		r.options.Rebuilt, r.options.MostEvents, request.Attempt.Number == 1,
 	}
 	for _, s := range request.Scopes {
 		scope := s.Scope + ":" + s.ID

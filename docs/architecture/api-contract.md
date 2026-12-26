@@ -47,7 +47,9 @@ Authentication is `Authorization: Bearer tgw_<key id>_<secret>`. The key ID find
 | `retry-after` | Present when waiting can help |
 | `x-should-retry: false` | Present when an automatic retry cannot help |
 
-A stream may fall back after its headers are sent, so the final deployment and attempt count are recorded in the trace and ledger rather than in headers.
+A stream may fall back after its headers are sent, so the final deployment and attempt count are recorded in the log, trace, and ledger rather than in headers. Then `x-tollgate-warning` can also be missing, or belong to an earlier attempt.
+
+`x-should-retry: false` is also sent if any attempt of the request has an unknown outcome, because the provider may have billed it.
 
 ## Errors
 
